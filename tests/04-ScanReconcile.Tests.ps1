@@ -47,8 +47,8 @@ function Invoke-CompressionScan {
     $null = & $ProgressCallback 99 '500 items, 0.0 GB scanned, elapsed 00:02' 'D:\streamed\b.txt'
   }
   $plan = @(
-    [pscustomobject]@{ Path = 'D:\a.txt'; Action = 'compress' },
-    [pscustomobject]@{ Path = 'D:\b.txt'; Action = 'decompress' }
+    [pscustomobject]@{ Path = 'D:\a.txt'; Action = 'compress'; NeedsElevation = [bool]$script:ProbeFailExisting },
+    [pscustomobject]@{ Path = 'D:\b.txt'; Action = 'decompress'; NeedsElevation = $false }
   )
   return [pscustomobject]@{ Root = $RootPath; Plan = $plan; Scanned = 500; Cached = 0 }
 }
@@ -97,8 +97,8 @@ $script:listCalled = $false; $script:compactCalls = 0; $script:dryCalls = 0; $sc
 $script:IsAdmin = $false; $script:ProbeFailExisting = $true
 $script:Settings.Mode = 'RECONCILE'
 Show-ScanReconcileView -RootPath $repoRoot
-Assert-Test -Name 'Unelevated RECONCILE probes before applying' -Condition ($script:dryCalls -eq 1)
-Assert-Test -Name 'Declining elevation proceeds unelevated (live apply runs)' -Condition ($script:compactCalls -eq 2 -and -not $script:compactDryRun)
+Assert-Test -Name 'Unelevated RECONCILE uses scan access flags (no separate probe pass)' -Condition ($script:dryCalls -eq 0)
+Assert-Test -Name 'Declining elevation proceeds unelevated (live apply runs)' -Condition ($script:compactCalls -eq 1 -and -not $script:compactDryRun)
 Assert-Test -Name 'Declined elevation still reports applied result' -Condition (($script:LastOutput -join "`n") -like '*Applied 2 change(s).*')
 $script:ProbeFailExisting = $false; $script:IsAdmin = $true
 
@@ -119,7 +119,7 @@ $script:KeyQueue = @([ConsoleKey]::Y, [ConsoleKey]::Escape)
 $script:Settings.Mode = 'RECONCILE'
 Show-ScanReconcileView -RootPath $repoRoot
 Assert-Test -Name 'Accepted elevation runs the elevated worker in place' -Condition ($script:elevatedTaken -and @($script:elevatedItems).Count -eq 2)
-Assert-Test -Name 'Elevated path skips the live in-process apply (probe only)' -Condition ($script:compactCalls -eq 1 -and $script:dryCalls -eq 1)
+Assert-Test -Name 'Elevated path skips live in-process apply and probe pass' -Condition ($script:compactCalls -eq 0 -and $script:dryCalls -eq 0)
 Assert-Test -Name 'Elevated worker result reported in console' -Condition (($script:LastOutput -join "`n") -like '*Applied 2 change(s).*')
 $script:ProbeFailExisting = $false; $script:IsAdmin = $true; $script:KeyQueue = @()
 

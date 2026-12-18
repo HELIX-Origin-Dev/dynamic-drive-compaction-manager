@@ -204,14 +204,11 @@ foreach ($k in ($scan.Stats.Keys | Sort-Object)) { Write-Host ("  {0}: {1}" -f $
 if ($scan.Cached -gt 0) { Write-Host ("Findings cache: {0} file(s) reused unchanged; rest re-sampled. (Pass -NoResume to force a full scan.)" -f $scan.Cached) }
 Write-Host ''
 if ($Reconcile) {
-  # On-demand elevation: probe the plan first and relaunch elevated
-  # ONLY when existing items actually fail the access probe (protected
+  # On-demand elevation: the scan flagged access failures on planned
+  # items (NeedsElevation); relaunch elevated ONLY when flagged (protected
   # locations). User-owned trees reconcile unelevated, no UAC prompt.
-  $probeResult = Invoke-CompactPlan -Items $planItems -DryRun
-  $needsElevation = $false
-  foreach ($failedPath in @($probeResult.Failed)) {
-    if (Test-Path -LiteralPath $failedPath) { $needsElevation = $true; break }
-  }
+  # Scan doubles as access probe: planned items carry NeedsElevation.
+  $needsElevation = @($planItems | Where-Object { $_.PSObject.Properties['NeedsElevation'] -and $_.NeedsElevation }).Count -gt 0
   if ($needsElevation -and -not $script:IsAdmin) {
     # Elevated worker applies the plan; this process (and its scan
     # state) stays alive and continues from the worker result.

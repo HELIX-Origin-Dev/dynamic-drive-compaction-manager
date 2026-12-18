@@ -322,6 +322,9 @@ function Invoke-TuiList {
     $hints += '  [/] Filter'
     if ($PrimaryActionLabel) { $hints += "  [Enter] $PrimaryActionLabel" }
     if ($ExtraHints) { $hints += "  $ExtraHints" }
+    $listIsAdmin = $false
+    try { $listIsAdmin = [bool]$script:IsAdmin } catch { }
+    if (-not $listIsAdmin) { $hints += '  [E] Elevate Admin' }
     $hints += '  [Esc] Back'
     $null = Draw-ThreePane -Key "list|$ViewTitle|$PrimaryActionLabel" -Title $ViewTitle `
       -LeftTitle (Format-TruncatedText -Text $ViewTitle -MaxLength ([Math]::Max(4, $geo0.ListWidth - 6))) `
@@ -343,6 +346,20 @@ function Invoke-TuiList {
     switch ($k.Key) {
       ([ConsoleKey]::Escape) {
         return [pscustomobject]@{ Action = 'Back'; Selected = @(); Current = $null; Key = '' }
+      }
+      ([ConsoleKey]::E) {
+        # Relaunch elevated from any list menu (dashboard parity): the
+        # elevated instance needs no scan access probe at all.
+        $listIsAdmin = $false
+        try { $listIsAdmin = [bool]$script:IsAdmin } catch { }
+        if (-not $listIsAdmin) {
+          try {
+            Request-DdcmElevatedRestart -EntryScriptPath (Join-Path $scriptRoot 'app.ps1')
+            try { [Console]::CursorVisible = $true } catch { }
+            Clear-Host
+            exit 0
+          } catch { }
+        }
       }
       ([ConsoleKey]::UpArrow) { if ($cursor -gt 0) { $cursor-- } }
       ([ConsoleKey]::DownArrow) { if ($cursor -lt $filteredIdx.Count - 1) { $cursor++ } }
@@ -580,20 +597,12 @@ function Show-ScanReconcileView {
     return
   }
 
-  # On-demand elevation: probe first; only prompt to relaunch elevated
-  # when existing items actually fail the access probe. Declining
-  # proceeds unelevated (failures are recorded in the result).
+  # On-demand elevation: the scan itself is the access probe (planned
+  # items carry NeedsElevation from the walk), so no separate probe pass.
+  # Only prompt to elevate when flagged items exist. Declining proceeds
+  # unelevated (failures are recorded in the result).
   if (-not $script:IsAdmin) {
-    $probeProgress = {
-      param($pct, $status, $detailPath)
-      Show-TuiProgressFrame -Title 'Scan & Reconcile' -ProgressLabel 'RECONCILE PROGRESS:' -Percent $pct -Status "Probing access: $status" -Detail $detailPath -ContextLines @("Root: $RootPath", "Findings: $($planItems.Count)")
-    }
-    Show-TuiProgressFrame -Title 'Scan & Reconcile' -ProgressLabel 'RECONCILE PROGRESS:' -Percent 0 -Status "Probing access for $($planItems.Count) change(s) ..." -Detail $RootPath -ContextLines @("Root: $RootPath", "Findings: $($planItems.Count)")
-    $probeResult = Invoke-CompactPlan -Items $planItems -ProgressCallback $probeProgress -DryRun
-    $needsElevation = $false
-    foreach ($failedPath in @($probeResult.Failed)) {
-      if (Test-Path -LiteralPath $failedPath) { $needsElevation = $true; break }
-    }
+    $needsElevation = @($planItems | Where-Object { $_.PSObject.Properties['NeedsElevation'] -and $_.NeedsElevation }).Count -gt 0
     if ($needsElevation) {
       $elevDetail = "Some of the $($planItems.Count) change(s) are in protected locations and need administrator privileges. The scan stays open; cancelling elevation continues unelevated."
       if (Read-TuiConfirmation -ViewTitle 'Scan & Reconcile' -LeftContext @("Root: $RootPath") -Prompt 'Apply protected items via elevation?' -Detail $elevDetail) {

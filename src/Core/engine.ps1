@@ -128,6 +128,77 @@ function Get-FindingsFilePath {
   return (Join-Path $dir "findings-$drive-$hash.json")
 }
 
+function Initialize-NtfsCompressionType {
+  $existing = Get-Variable -Name NtfsTypeReady -Scope Script -ErrorAction SilentlyContinue
+  if ($existing) { return [bool]$existing.Value }
+  $script:NtfsTypeReady = $false
+  try {
+    if (-not ([System.Management.Automation.PSTypeName]'HelixNtfsCompression').Type) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class HelixNtfsCompression {
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+  static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint creation, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError=true)]
+  static extern bool DeviceIoControl(SafeFileHandle h, uint code, byte[] inBuf, uint inSize, byte[] outBuf, uint outSize, out uint returned, IntPtr overlapped);
+  public static bool Probe(string path) {
+    const uint GENERIC_READ_WRITE = 0xC0000000;
+    const uint SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004;
+    const uint OPEN_EXISTING = 3;
+    const uint BACKUP_SEMANTICS = 0x02000000;
+    var h = CreateFile(path, GENERIC_READ_WRITE, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, BACKUP_SEMANTICS, IntPtr.Zero);
+    if (h.IsInvalid) return false;
+    h.Dispose();
+    return true;
+  }
+  public static bool Set(string path, bool compress) {
+    const uint GENERIC_READ_WRITE = 0xC0000000;
+    const uint SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004;
+    const uint OPEN_EXISTING = 3;
+    const uint BACKUP_SEMANTICS = 0x02000000;
+    var h = CreateFile(path, GENERIC_READ_WRITE, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, BACKUP_SEMANTICS, IntPtr.Zero);
+    if (h.IsInvalid) return false;
+    try {
+      ushort state = compress ? (ushort)1 : (ushort)0;
+      byte[] input = BitConverter.GetBytes(state);
+      uint ret;
+      return DeviceIoControl(h, 0x9C040, input, (uint)input.Length, null, 0, out ret, IntPtr.Zero);
+    } finally { h.Dispose(); }
+  }
+}
+'@
+    }
+    $script:NtfsTypeReady = $true
+  } catch { $script:NtfsTypeReady = $false }
+  return [bool]$script:NtfsTypeReady
+}
+
+# Writable-access probe for one existing item (scan doubles as the
+# elevation probe: planned items are flagged NeedsElevation in-scan, so
+# RECONCILE needs no separate probe pass). FSCTL Probe where available;
+# managed fallback mirrors Invoke-CompactPlan -DryRun (dirs pass).
+function Test-ItemAccessProbe {
+  param(
+    [Parameter(Mandatory = $true)][string]$Path,
+    [bool]$IsDir = $false
+  )
+  if (Initialize-NtfsCompressionType) {
+    try { return [HelixNtfsCompression]::Probe($Path) } catch { return $false }
+  }
+  if ($IsDir) { return $true }
+  $stream = $null
+  try {
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    return $true
+  } catch {
+    return $false
+  } finally {
+    if ($stream) { $stream.Dispose() }
+  }
+}
+
 function Invoke-CompressionScan {
   param(
     [Parameter(Mandatory = $true)][string]$RootPath,
@@ -153,6 +224,11 @@ function Invoke-CompressionScan {
   $cachedHits = 0
   $plan = New-Object System.Collections.Generic.List[object]
   $stats = @{}
+  # Already elevated (e.g. relaunched via [E]): access is not in doubt,
+  # so the in-scan access probe is skipped entirely — it only probes
+  # when the user did not launch with elevated privileges.
+  $skipAccessProbe = $false
+  try { $skipAccessProbe = [bool]$script:IsAdmin } catch { }
   $script:scanCount = 0
   $script:scannedBytes = [int64]0
   $scanStart = Get-Date
@@ -197,6 +273,7 @@ function Invoke-CompressionScan {
               $plan.Add([pscustomobject]@{
                 Path = $item.FullName; IsDir = $true; Action = $(if ($want) { 'compress' } else { 'decompress' })
                 Source = 'folder-rule'; Size = [int64]0; Ratio = $null; WasCompressed = $isCompressed
+                NeedsElevation = $(if ($skipAccessProbe) { $false } else { -not (Test-ItemAccessProbe -Path $item.FullName -IsDir $true) })
               })
             }
           } else {
@@ -226,6 +303,7 @@ function Invoke-CompressionScan {
               $plan.Add([pscustomobject]@{
                 Path = $item.FullName; IsDir = $false; Action = $decision.Action
                 Source = $decision.Source; Size = $item.Length; Ratio = $decision.Ratio; WasCompressed = $isCompressed
+                NeedsElevation = $(if ($skipAccessProbe) { $false } else { -not (Test-ItemAccessProbe -Path $item.FullName) })
               })
             }
           }
@@ -239,7 +317,7 @@ function Invoke-CompressionScan {
   }
   if ($ProgressCallback) { $null = & $ProgressCallback 100 'Scan complete' $RootPath }
   else { Write-Progress -Activity "Scanning $RootPath" -Completed }
-  return [pscustomobject]@{ Root = $RootPath; Plan = $plan.ToArray(); Stats = $stats; Scanned = $script:scanCount; Cached = $cachedHits }
+  return [pscustomobject]@{ Root = $RootPath; Plan = $plan.ToArray(); Stats = $stats; Scanned = $script:scanCount; Cached = $cachedHits; NeedsElevation = @($plan | Where-Object { $_.NeedsElevation }).Count }
 }
 
 function Invoke-CompactPlan {
@@ -259,46 +337,7 @@ function Invoke-CompactPlan {
   # compact.exe, 1.22s batched). Handle needs GENERIC_READ|GENERIC_WRITE
   # (write-only is denied, error 5). Fallback when the type cannot load
   # (e.g. constrained language mode): batched compact.exe chunks.
-  $useFsctl = $true
-  try {
-    if (-not ([System.Management.Automation.PSTypeName]'HelixNtfsCompression').Type) {
-      Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-public static class HelixNtfsCompression {
-  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-  static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint creation, uint flags, IntPtr template);
-  [DllImport("kernel32.dll", SetLastError=true)]
-  static extern bool DeviceIoControl(SafeFileHandle h, uint code, byte[] inBuf, uint inSize, byte[] outBuf, uint outSize, out uint returned, IntPtr overlapped);
-  public static bool Probe(string path) {
-    const uint GENERIC_READ_WRITE = 0xC0000000;
-    const uint SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004;
-    const uint OPEN_EXISTING = 3;
-    const uint BACKUP_SEMANTICS = 0x02000000;
-    var h = CreateFile(path, GENERIC_READ_WRITE, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, BACKUP_SEMANTICS, IntPtr.Zero);
-    if (h.IsInvalid) return false;
-    h.Dispose();
-    return true;
-  }
-  public static bool Set(string path, bool compress) {
-    const uint GENERIC_READ_WRITE = 0xC0000000;
-    const uint SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004;
-    const uint OPEN_EXISTING = 3;
-    const uint BACKUP_SEMANTICS = 0x02000000;
-    var h = CreateFile(path, GENERIC_READ_WRITE, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, BACKUP_SEMANTICS, IntPtr.Zero);
-    if (h.IsInvalid) return false;
-    try {
-      ushort state = compress ? (ushort)1 : (ushort)0;
-      byte[] input = BitConverter.GetBytes(state);
-      uint ret;
-      return DeviceIoControl(h, 0x9C040, input, (uint)input.Length, null, 0, out ret, IntPtr.Zero);
-    } finally { h.Dispose(); }
-  }
-}
-'@
-    }
-  } catch { $useFsctl = $false }
+  $useFsctl = Initialize-NtfsCompressionType
 
   $done = 0
   $reportProgress = {

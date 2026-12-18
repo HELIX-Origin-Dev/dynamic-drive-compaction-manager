@@ -28,6 +28,12 @@ try {
 
     $scan = Invoke-CompressionScan -RootPath $scratch -DriveUsedBytes 0
     Assert-Test -Name "Scan finds files (Scanned=$($scan.Scanned))" -Condition ($scan.Scanned -ge 3)
+    $notesItem = @($scan.Plan | Where-Object { $_.Path -like '*notes.txt' })[0]
+    Assert-Test -Name 'Scan flags planned items with access probe (NeedsElevation=$false on writable scratch)' -Condition ($null -ne $notesItem -and $null -ne $notesItem.PSObject.Properties['NeedsElevation'] -and -not $notesItem.NeedsElevation -and $scan.NeedsElevation -eq 0)
+    $script:IsAdmin = $true
+    $scanElevated = Invoke-CompressionScan -RootPath $scratch -DriveUsedBytes 0
+    Assert-Test -Name 'Elevated scan skips access probe (NeedsElevation=0)' -Condition ($scanElevated.NeedsElevation -eq 0 -and @($scan.Plan).Count -eq @($scanElevated.Plan).Count)
+    $script:IsAdmin = $false
     $dec = Get-FileDecision -File (Get-Item -LiteralPath (Join-Path $scratch 'img.png'))
     Assert-Test -Name 'Known-ext .png decision is decompress/known-ext' -Condition ($dec.Action -eq 'decompress' -and $dec.Source -eq 'known-ext')
     Assert-Test -Name 'Decision stats recorded' -Condition ($null -ne $scan.Stats -and $scan.Stats.Keys.Count -ge 1)
