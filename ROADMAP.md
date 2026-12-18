@@ -76,9 +76,9 @@ Done (2026-12-17, adoption completed in the same pass):
       icons/previews wired).
 - [x] Registered in lab `org-projects.json` (lab f7e32b9).
 - [x] `v0.1.0` cut with template release notes and announced via the
-      unified announcer; global HANDOFF/ROADMAP updated. Repo topics set
-      incl. `helix-cat-windows` (health endpoint verified: Windows Tools
-      category, needsTopic false). Post-cut fixes rode main: workflow
+      unified announcer; global HANDOFF/ROADMAP updated. `.github/hub.json`
+      declares `category: "Windows Tools"` (health endpoint `/hub.json` &
+      `/tags` verified; `helix-cat-*` category topics retired). Post-cut fixes rode main: workflow
       YAML LF endings, PS 5.1 ConvertFrom-Json worker fix, UTF-8 BOMs
       (global suite PASS locally). Lesson recorded globally: adoption
       jumped ahead of personal verification on this pass — rename ≠

@@ -1,6 +1,7 @@
 {
   "exclude": false,
   "display_name": "Dynamic Drive Compaction Manager",
+  "abbreviation": "DDCM",
   "category": "Windows Tools",
   "fallback_description": "Measured-benefit NTFS drive compaction reconciler: three-pane PowerShell TUI + CLI that samples files, simulates applies in DRY RUN, and reconciles native compression state with findings-cache resume and on-demand elevation.",
   "featured": false,
@@ -22,6 +23,5 @@
   "icon": ".github/branding/logo/png/dynamic-drive-compaction-manager-256x256-dark.png",
   "icon_light": ".github/branding/logo/png/dynamic-drive-compaction-manager-256x256-light.png",
   "preview_image": ".github/branding/social/github-social-preview-1280x640-dark.png",
-  "preview_image_light": ".github/branding/social/github-social-preview-1280x640-light.png",
-  "abbreviation": "DDCM"
+  "preview_image_light": ".github/branding/social/github-social-preview-1280x640-light.png"
 }
