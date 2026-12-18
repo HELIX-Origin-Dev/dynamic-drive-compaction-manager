@@ -406,7 +406,7 @@ function Start-DynamicCompressionTui {
         'Known lists (node_modules / media types) override scans.'
       )
       $elevHint = if (-not $script:IsAdmin) { '[E] Elevate Admin  ' } else { '' }
-      $null = Draw-ThreePane -Key 'dashboard' -Title 'DYNAMIC DRIVE COMPACTION' -LeftTitle 'ACTIONS' `
+      $null = Draw-ThreePane -Key 'dashboard' -Title 'DDCM' -LeftTitle 'ACTIONS' `
         -LeftLines $leftLines -DetailLines $detailLines `
         -BottomLeft "[Up/Dn] Move  [Enter] Open  $elevHint[Q] Quit" -BottomRight 'Dashboard'
 
