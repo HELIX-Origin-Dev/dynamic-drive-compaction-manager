@@ -47,3 +47,33 @@ Explicit CLI values beat `config\app.ini` `[settings]` defaults, which beat entr
 ```
 
 Exit code is `0` on success, `2` when CLI usage is invalid or elevation was cancelled/failed in the worker path.
+
+## More Examples
+
+```powershell
+# Whole-drive JSON scan (DRY RUN, changes nothing)
+.\app.ps1 -Drive D -Json
+
+# Folder scan with a resumable findings cache at a known path
+.\app.ps1 -Root D:\Projects -FindingsFile .\logs\findings.json
+
+# Force a full resample, ignoring the cache
+.\app.ps1 -Root D:\Projects -NoResume
+
+# Custom keep-trees (compress zones) on the command line
+.\app.ps1 -Root D:\Projects -KeepDirs node_modules, vendor
+
+# Reconcile a tree unattended (probe-flagged items elevate via worker)
+.\app.ps1 -Root D:\Projects -Reconcile
+```
+
+## Exit Codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success (scan complete; reconcile applied what it could) |
+| `2` | Usage error, or elevation cancelled/failed in the worker path |
+
+## Precedence
+
+Explicit CLI values beat `config\app.ini` `[settings]` defaults, which beat entry defaults. The findings cache fingerprint covers the effective settings, so changing any of them invalidates stale decisions automatically.

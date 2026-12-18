@@ -30,3 +30,25 @@ Runs probe the plan first. Elevation is requested only when existing items actua
 
 - **Accepted:** the privileged step runs as an elevated worker process; the parent waits, merges the result, and the scan/TUI session continues in place — never a relaunch-and-rescan.
 - **Declined:** execution continues unelevated and failures are recorded in the result.
+
+## View Flow
+
+```mermaid
+flowchart TD
+    Dash["Dashboard"] --> Scan["Scan & Reconcile"]
+    Dash --> Drives["Drive Status"]
+    Dash --> Settings["Settings"]
+    Scan --> Probe{"Access flags<br/>from scan"}
+    Probe -- "none (or ADMIN)" --> Apply["RECONCILE apply in-frame"]
+    Probe -- "flagged items" --> Ask["Prompt: elevate?"]
+    Ask -- "Yes" --> Worker["Hidden elevated worker<br/>(progress piped back)"]
+    Ask -- "No" --> Apply
+    Worker --> Apply
+    Apply --> Done["Result in DETAILS + CONSOLE tail"]
+```
+
+## Reading Progress
+
+- The DETAILS pane shows structured `CURRENT` fields during long runs (`Items: x / y`, `Scanned:`, `Elapsed:`) — never a stream of file paths.
+- The CONSOLE pane streams the tool's own log lines plus the current item path, so the details stay readable while the log stays complete.
+- Redraws coalesce to at most one per 100 ms (the final 100% frame always draws), so huge trees cannot churn the frame.

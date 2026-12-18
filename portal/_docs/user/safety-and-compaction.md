@@ -28,3 +28,22 @@ Strictly on demand: probe first, prompt only when the specific action needs it.
 - Dashboard `[E]` manually relaunches elevated (stateless surface).
 - Mid-operation elevation runs as an **elevated worker** (plan/result temp files); the parent session waits and merges the result — scan state is never lost.
 - Declining proceeds unelevated with failures recorded. DDCM never elevates silently and never modifies UAC policy/registry state; it remains a native PowerShell script, never a system service.
+
+## How an Apply Flows
+
+```mermaid
+flowchart LR
+    Scan["Scan + decide<br/>(probe flags access)"] --> Plan["Plan items"]
+    Plan --> Check{"NeedsElevation<br/>flags any?"}
+    Check -- "No" --> Apply["FSCTL apply in-process"]
+    Check -- "Yes, declined" --> Apply
+    Check -- "Yes, accepted" --> Worker["Hidden elevated worker<br/>(broker or one-shot)"]
+    Worker --> Merge["Result merges into<br/>live session"]
+    Apply --> Merge
+```
+
+The elevation prompt appears **only** when flagged items exist — user-owned trees reconcile with no UAC at all. Declining is safe: the apply proceeds unelevated and access failures land in the result's failed list.
+
+## When FSCTL Is Unavailable
+
+If the in-process FSCTL type cannot load (for example under Constrained Language Mode), the apply falls back to batched `compact.exe` chunks (100 items per spawn) with per-item retry so failures stay attributable. The scan probe falls back to a managed writable-handle open the same way.

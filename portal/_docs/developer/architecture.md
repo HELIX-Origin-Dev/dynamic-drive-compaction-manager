@@ -27,3 +27,32 @@ Primary: in-process `FSCTL_SET_COMPRESSION` (0x9C040) with a `GENERIC_READ|GENER
 ## Scan Walk
 
 Manual DFS stack walk: `$SkipTop`-matched directories are pruned (never descended), reparse containers are listed but not descended (matching `Get-ChildItem -Recurse` semantics, parity-proven), and progress callbacks coalesce to at most one redraw per 100 ms in the TUI.
+
+## Pipeline at a Glance
+
+```mermaid
+flowchart TD
+    Walk["DFS walk with<br/>$SkipTop pruning"] --> Decide["Per-file decision<br/>(rules, then Deflate sample)"]
+    Decide --> Cache["Findings cache<br/>(size+mtime+fingerprint)"]
+    Cache --> Plan["Plan items<br/>(+ NeedsElevation flags)"]
+    Plan --> Apply["Invoke-CompactPlan<br/>(FSCTL or compact.exe)"]
+    Apply --> Report["Applied/Failed counts<br/>+ would-fail list (dry run)"]
+```
+
+## Findings Cache Format
+
+One JSON file per `(drive, root)` under `logs\`, written atomically (temp + move):
+
+```json
+{
+  "schema": 1,
+  "root": "d:\\",
+  "fingerprint": "<settings hash>",
+  "createdUtc": "2026-12-18T03:13:55Z",
+  "entries": {
+    "d:\\projects\\notes.txt": { "size": 195000, "mtime": 639331572291874736, "action": "compress", "source": "scan", "ratio": 0.31 }
+  }
+}
+```
+
+A cached decision is reused only on exact size + mtime match; folder decisions and access flags are always read live.

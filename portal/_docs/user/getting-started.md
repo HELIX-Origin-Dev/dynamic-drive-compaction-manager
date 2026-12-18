@@ -42,3 +42,30 @@ You get the planned compress/decompress counts, decision sources, and predicted 
 | --- | --- |
 | Configuration (`app.ini`, profiles, launcher override) | Project-root `config\` |
 | Findings cache + retained logs | Project-root `logs\` |
+
+## Your First DRY RUN, Step by Step
+
+1. Launch `app.cmd` (or `app.ps1`) and open **Scan & Reconcile**, or run headlessly: `app.ps1 -Drive D`.
+2. DDCM walks the tree (pruning skipped folders), samples candidate files, and decides per file.
+3. In **DRY RUN** (the default mode) it then simulates the full apply: every planned item gets an existence + writable-handle probe, predicted failures are listed, and the summary reports what *would* change. Nothing on disk is modified.
+
+Typical headless output:
+
+```text
+Files to COMPRESS:   3 files, 0.00 GB
+Files to DECOMPRESS: 0 files, 0.00 GB
+Folders to compress: 1; folders to decompress: 0
+Decision sources (all scanned files):
+  known-path: 1
+  scan: 1
+
+DRY RUN: 3 change(s) would be applied; 0 would fail. No changes made.
+```
+
+## What the Numbers Mean
+
+| Line | Meaning |
+| --- | --- |
+| `Files to COMPRESS` | Files whose measured ratio (or rule) says compress and are not yet compressed |
+| `Decision sources` | `scan` = measured this run, `known-path`/`known-ext` = rule decided, `below-floor` = under the size floor |
+| `would fail` | Items the dry-run probe predicts FSCTL would reject (usually access) — listed individually |
