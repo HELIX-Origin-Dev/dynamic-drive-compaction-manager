@@ -1,32 +1,43 @@
-# Local build & generated output
+# ════════════════════════════════════════════════════════════════════════════
+#  Git ignore rules
+#
+#  Grouped by purpose (HELIX Origin grouped format). Build output and
+#  local artifacts are ignored; everything tracked here is source.
+# ════════════════════════════════════════════════════════════════════════════
+
+# ── Build output ───────────────────────────────────────────────────────────
 portal/_site/
 portal/data/*.json
 dist/
 build/
-logs/
 backup/
 
-# Local helper scripts & handoff/research notes
-HANDOFF.md
-research/
-
-# Environment & credentials
+# ── Secrets & credentials ──────────────────────────────────────────────────
 .env
 .env.*
 *.pfx
 *.cer
 *.key
 
-# Editor & OS junk
+# ── Logs ───────────────────────────────────────────────────────────────────
+logs/
+*.log
+
+# ── Editors & tooling ──────────────────────────────────────────────────────
 .vscode/
 .idea/
-Thumbs.db
-Desktop.ini
-*.log
-*.tmp
 
-# Local agent/tooling artifacts - never commit (HELIX standard)
+# ── Agent artifacts ────────────────────────────────────────────────────────
+HANDOFF.md
+research/
 /.opencode/
 AGENTS.md
 CLAUDE.md
 /.cursor/
+
+# ── OS artifacts ───────────────────────────────────────────────────────────
+Thumbs.db
+Desktop.ini
+
+# ── Scratch / temporary ────────────────────────────────────────────────────
+*.tmp
