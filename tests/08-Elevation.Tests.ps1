@@ -15,7 +15,8 @@ function Start-Process {
     $quoted = [regex]::Matches($ArgumentList, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value }
     $planPath = $quoted | Where-Object { $_ -like '*ddcm-elev-plan-*' } | Select-Object -First 1
     $resultPath = $quoted | Where-Object { $_ -like '*ddcm-elev-result-*' } | Select-Object -First 1
-    $script:workerPlanSeen = @(Get-Content -LiteralPath $planPath -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $planRaw = Get-Content -LiteralPath $planPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $script:workerPlanSeen = @($planRaw)
     @{ Applied = 2; Failed = @('D:\x\bad.txt') } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $resultPath -Encoding UTF8
     return [pscustomobject]@{ ExitCode = 0 }
   }

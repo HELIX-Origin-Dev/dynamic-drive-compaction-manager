@@ -93,7 +93,10 @@ $script:BoundKeepDirs = $PSBoundParameters.ContainsKey('KeepDirs')
 if ($ElevatedWorker) {
   # Elevated worker: apply the plan handed over by the parent process,
   # write the result JSON, exit. The parent keeps its scan/TUI state.
-  $workerPlan = @(Get-Content -LiteralPath $WorkerPlanFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+  # Assign first, then wrap: in PS 5.1 a JSON array piped through
+  # ConvertFrom-Json arrives as one Object[] blob, not enumerated items.
+  $workerPlanRaw = Get-Content -LiteralPath $WorkerPlanFile -Raw -Encoding UTF8 | ConvertFrom-Json
+  $workerPlan = @($workerPlanRaw)
   $workerItems = @($workerPlan | ForEach-Object { [pscustomobject]@{ Path = [string]$_.Path; Action = [string]$_.Action } })
   $workerResult = Invoke-CompactPlan -Items $workerItems
   [pscustomobject]@{ Applied = $workerResult.Applied; Failed = @($workerResult.Failed) } |
