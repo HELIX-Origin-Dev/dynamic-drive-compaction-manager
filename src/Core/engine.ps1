@@ -124,7 +124,7 @@ function Get-FindingsFilePath {
   if ($normalized.Length -ge 2 -and $normalized[1] -eq ':') { $drive = $normalized.Substring(0, 1) }
   $dir = $null
   try { $dir = $script:FindingsDir } catch { }
-  if (-not $dir) { $dir = Join-Path ([IO.Path]::GetTempPath()) 'helix-drive-compression-logs' }
+  if (-not $dir) { $dir = Join-Path ([IO.Path]::GetTempPath()) 'ddcm-logs' }
   return (Join-Path $dir "findings-$drive-$hash.json")
 }
 

@@ -41,7 +41,7 @@ function Split-IniList {
 
 function Resolve-ConfigIniPath {
   try { return (Join-Path $scriptRoot 'config\app.ini') }
-  catch { return (Join-Path ([IO.Path]::GetTempPath()) 'helix-drive-compression-logs\app.ini') }
+  catch { return (Join-Path ([IO.Path]::GetTempPath()) 'ddcm-logs\app.ini') }
 }
 
 function Get-ProfileSkipPaths {
@@ -145,7 +145,7 @@ try { $script:IsAdmin = Test-IsAdministrator } catch { }
 if (-not (Get-Variable -Name NoResume -Scope Script -ErrorAction SilentlyContinue)) { $script:NoResume = $false }
 if (-not (Get-Variable -Name FindingsFile -Scope Script -ErrorAction SilentlyContinue)) { $script:FindingsFile = '' }
 try { $script:FindingsDir = Join-Path $scriptRoot 'logs' }
-catch { $script:FindingsDir = Join-Path ([IO.Path]::GetTempPath()) 'helix-drive-compression-logs' }
+catch { $script:FindingsDir = Join-Path ([IO.Path]::GetTempPath()) 'ddcm-logs' }
 
 # TUI menu model: at the Dashboard the left pane shows this main menu.
 # Entering a section replaces the left pane with that section's list/context

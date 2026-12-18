@@ -123,7 +123,7 @@ function Resolve-Root {
 }
 
 if (-not $cliRequested -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
-  try { $host.UI.RawUI.WindowTitle = 'Dynamic Drive Compaction Manager - HELIX Origin' } catch { }
+  try { $host.UI.RawUI.WindowTitle = 'DDCM — HELIX Origin' } catch { }
   try {
     Start-DynamicCompressionTui
   } catch {
