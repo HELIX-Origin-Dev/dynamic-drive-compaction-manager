@@ -1,4 +1,4 @@
-# ── 4. Scan & Reconcile (merged flow, modes back) ────────────────────
+﻿# ── 4. Scan & Reconcile (merged flow, modes back) ────────────────────
 Write-Host '[4] Scan & Reconcile Automatic Flow' -ForegroundColor Yellow
 
 $script:Settings = @{ Mode = 'DRY RUN'; KeepMinMB = 1.0; MaxRatio = 0.85; KeepDirs = @('node_modules') }

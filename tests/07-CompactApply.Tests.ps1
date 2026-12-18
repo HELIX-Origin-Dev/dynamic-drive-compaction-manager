@@ -1,4 +1,4 @@
-# ── 7. Compact Apply (real FSCTL on isolated temp tree) ──────────────
+﻿# ── 7. Compact Apply (real FSCTL on isolated temp tree) ──────────────
 Write-Host '[7] Compact Apply (FSCTL)' -ForegroundColor Yellow
 
 $Apply = $false

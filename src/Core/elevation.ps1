@@ -1,4 +1,4 @@
-# elevation.ps1 — privilege detection + self-elevation relaunch.
+﻿# elevation.ps1 — privilege detection + self-elevation relaunch.
 # Adopted from the trio Elevation modules (mklink/CFA/Utility pattern):
 # reconcile touches protected locations (Windows, Program Files, other
 # profiles) that require elevation, so the tool can relaunch itself

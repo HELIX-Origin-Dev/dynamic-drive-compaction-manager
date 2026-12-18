@@ -1,4 +1,4 @@
-# ── 6. Opt-in Skip Profiles (ini config) ─────────────────────────────
+﻿# ── 6. Opt-in Skip Profiles (ini config) ─────────────────────────────
 Write-Host '[6] Opt-in Skip Profiles' -ForegroundColor Yellow
 
 # Entry-scope vars the engine/config expect the entry script to provide.

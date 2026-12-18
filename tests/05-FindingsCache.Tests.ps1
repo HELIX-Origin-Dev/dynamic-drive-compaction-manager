@@ -1,4 +1,4 @@
-# ── 5. Findings Cache (resume + smart staleness) ─────────────────────
+﻿# ── 5. Findings Cache (resume + smart staleness) ─────────────────────
 Write-Host '[5] Findings Cache Resume & Staleness' -ForegroundColor Yellow
 
 # Engine/config expect the entry-scope variables the entry script provides.

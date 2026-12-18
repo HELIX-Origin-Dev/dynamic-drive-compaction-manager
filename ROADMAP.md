@@ -68,14 +68,21 @@ reconciliation), not archive compression. Done locally:
       `0.1.0`, CHANGELOG, `.github/hub.json`, CI thin-caller (lab
       `powershell` profile, `-Root . -Json` smoke).
 - [x] Numbered test suites + modular Core/UI layout kept as-is.
-Remaining (outward-facing, on explicit go):
-- [ ] Create GitHub repo `HELIX-Origin-Dev/dynamic-drive-compaction-manager`,
-      `git init` + initial commit + push.
-- [ ] Remaining standard workflows (release/CodeQL/labels/stale/triage/
-      announce/pages), portal docs site + branding assets, hub catalog.
-- [ ] Register in lab `org-projects.json`.
-- [ ] Cut `v0.1.0` with template release notes; announce via the unified
-      announcer. Update global HANDOFF/ROADMAP then.
+Done (2026-12-17, adoption completed in the same pass):
+- [x] GitHub repo `HELIX-Origin-Dev/dynamic-drive-compaction-manager`
+      created, initial commit + push; remaining standard workflows
+      (release/CodeQL/labels/stale/triage/announce/pages) shipped;
+      portal docs site + targeted branding kit generated (hub catalog
+      icons/previews wired).
+- [x] Registered in lab `org-projects.json` (lab f7e32b9).
+- [x] `v0.1.0` cut with template release notes and announced via the
+      unified announcer; global HANDOFF/ROADMAP updated. Repo topics set
+      incl. `helix-cat-windows` (health endpoint verified: Windows Tools
+      category, needsTopic false). Post-cut fixes rode main: workflow
+      YAML LF endings, PS 5.1 ConvertFrom-Json worker fix, UTF-8 BOMs
+      (global suite PASS locally). Lesson recorded globally: adoption
+      jumped ahead of personal verification on this pass — rename ≠
+      adopt; fix issues as they arise.
 
 ## Rules for future work
 - Engine behavior changes require a monolith-parity check on a scratch

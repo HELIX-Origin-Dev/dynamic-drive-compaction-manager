@@ -1,4 +1,4 @@
-# ── 8. Elevation (admin check + relaunch capture) ────────────────────
+﻿# ── 8. Elevation (admin check + relaunch capture) ────────────────────
 Write-Host '[8] Elevation' -ForegroundColor Yellow
 
 . (Join-Path $repoRoot 'src\Core\elevation.ps1')
