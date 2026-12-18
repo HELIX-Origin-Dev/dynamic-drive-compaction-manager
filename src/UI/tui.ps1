@@ -466,10 +466,10 @@ function Show-SettingsView {
   $ratioOptions = @(0.7, 0.8, 0.85, 0.9, 0.95, 1.0)
   while ($true) {
     $items = @(
-      [pscustomobject]@{ Key = 'mode';  Label = "Mode: $($script:Settings.Mode) (Enter toggles DRY RUN/RECONCILE)" },
-      [pscustomobject]@{ Key = 'floor'; Label = "Keep floor: $($script:Settings.KeepMinMB) MB (Enter cycles)" },
-      [pscustomobject]@{ Key = 'ratio'; Label = "Scan ratio threshold: $($script:Settings.MaxRatio) (Enter cycles)" },
-      [pscustomobject]@{ Key = 'dirs';  Label = "Keep-trees (compress zones): $($script:Settings.KeepDirs -join ', ')" }
+      [pscustomobject]@{ Key = 'mode';  Label = "Mode: $($script:Settings.Mode)" },
+      [pscustomobject]@{ Key = 'floor'; Label = "Keep floor: $($script:Settings.KeepMinMB) MB" },
+      [pscustomobject]@{ Key = 'ratio'; Label = "Ratio: $($script:Settings.MaxRatio)" },
+      [pscustomobject]@{ Key = 'dirs';  Label = "Keep-trees: $($script:Settings.KeepDirs -join ', ')" }
     )
     $res = Invoke-TuiList -ViewTitle 'Settings' -Items $items -MultiSelect:$false `
       -PrimaryActionLabel 'Change Value' `
@@ -480,10 +480,10 @@ function Show-SettingsView {
       -FormatDetail {
         param($it)
         switch ($it.Key) {
-          'mode' { "DRY RUN changes nothing. RECONCILE automatically compresses/decompresses every finding after the scan." }
-          'floor' { "Files below this size are always decompressed (no benefit below it)." }
-          'ratio' { "Scan compresses iff Deflate sample ratio <= threshold. Lower = stricter." }
-          default { "Folders with these names are compress zones (known-path override for large files)." }
+          'mode' { "Current: $($script:Settings.Mode) | Enter toggles DRY RUN / RECONCILE. | DRY RUN changes nothing. RECONCILE automatically compresses/decompresses every finding after the scan." }
+          'floor' { "Current: $($script:Settings.KeepMinMB) MB | Enter cycles: $($floorOptions -join ', ') MB | Files below this size are always decompressed (no benefit below it)." }
+          'ratio' { "Current: $($script:Settings.MaxRatio) | Enter cycles: $($ratioOptions -join ', ') | Scan compresses iff Deflate sample ratio <= threshold. Lower = stricter." }
+          default { "Current: $($script:Settings.KeepDirs -join ', ') | Set with -KeepDirs on the command line. | Folders with these names are compress zones (known-path override for large files)." }
         }
       }
     if ($res.Action -ne 'Confirm' -or -not $res.Current) { return }
