@@ -1,8 +1,7 @@
 # Dynamic Drive Compaction Manager documentation — configuration for the Obsidian theme.
-# Docs-only site: content lives in _docs/ (converted from the former
-# mdBook docs/ folder); configuration is per site, here in _config.yml.
-# Consumed at build time by scripts/build-pages.mjs and at runtime by
-# assets/js/site-config.js (merged over assets/js/config.js defaults).
+# Docs-only site: content lives in _docs/; configuration is per site,
+# here in _config.yml. Consumed at build time by scripts/build-pages.mjs
+# and at runtime by assets/js/site-config.js (no defaults elsewhere).
 
 title: "Dynamic Drive Compaction Manager Documentation"
 description: "User and developer documentation for Dynamic Drive Compaction Manager — measured-benefit NTFS compaction reconciler with a three-pane PowerShell TUI and headless CLI."
