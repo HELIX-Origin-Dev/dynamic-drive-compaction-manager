@@ -67,6 +67,7 @@ param(
   [switch]$ElevatedWorker,
   [string]$WorkerPlanFile = '',
   [string]$WorkerResultFile = '',
+  [string]$WorkerProgressFile = '',
   [switch]$Json
 )
 
@@ -91,14 +92,38 @@ $script:BoundKeepDirs = $PSBoundParameters.ContainsKey('KeepDirs')
 . (Join-Path $scriptRoot 'src\UI\tui.ps1')
 
 if ($ElevatedWorker) {
-  # Elevated worker: apply the plan handed over by the parent process,
-  # write the result JSON, exit. The parent keeps its scan/TUI state.
+  # Elevated worker (separate process): apply the plan handed over by
+  # the parent, write the result JSON, exit. The parent keeps its
+  # scan/TUI state and stays the visible window: this console hides
+  # itself (an elevated process always gets its own window under UAC —
+  # it cannot join the parent's console), and progress is piped back
+  # to the parent as JSONL lines it polls and renders in place.
+  try {
+    if (-not ('HelixWin32.ConsoleWindow' -as [type])) {
+      Add-Type -Namespace HelixWin32 -Name ConsoleWindow -MemberDefinition '
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+      '
+    }
+    $workerHwnd = [HelixWin32.ConsoleWindow]::GetConsoleWindow()
+    if ($workerHwnd -ne [IntPtr]::Zero) { $null = [HelixWin32.ConsoleWindow]::ShowWindow($workerHwnd, 0) }
+  } catch { }
   # Assign first, then wrap: in PS 5.1 a JSON array piped through
   # ConvertFrom-Json arrives as one Object[] blob, not enumerated items.
   $workerPlanRaw = Get-Content -LiteralPath $WorkerPlanFile -Raw -Encoding UTF8 | ConvertFrom-Json
   $workerPlan = @($workerPlanRaw)
   $workerItems = @($workerPlan | ForEach-Object { [pscustomobject]@{ Path = [string]$_.Path; Action = [string]$_.Action } })
-  $workerResult = Invoke-CompactPlan -Items $workerItems
+  $workerProgress = $null
+  if ($WorkerProgressFile) {
+    $workerProgress = {
+      param($pct, $status, $detailPath)
+      try {
+        [pscustomobject]@{ pct = [int]$pct; status = [string]$status; detail = [string]$detailPath } |
+          ConvertTo-Json -Compress | Add-Content -LiteralPath $WorkerProgressFile -Encoding UTF8
+      } catch { }
+    }
+  }
+  $workerResult = Invoke-CompactPlan -Items $workerItems -ProgressCallback $workerProgress
   [pscustomobject]@{ Applied = $workerResult.Applied; Failed = @($workerResult.Failed) } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $WorkerResultFile -Encoding UTF8
   exit 0
@@ -192,7 +217,11 @@ if ($Reconcile) {
     # state) stays alive and continues from the worker result.
     Write-Host 'Some items need administrator privileges; applying via elevated worker (approve the UAC prompt)...'
     try {
-      $elevResult = Invoke-ElevatedCompact -Items $planItems -EntryScriptPath (Join-Path $scriptRoot 'app.ps1')
+      $cliWorkerProgress = {
+        param($pct, $status, $detailPath)
+        Write-Host "  [elevated worker $pct%] $status"
+      }
+      $elevResult = Invoke-ElevatedCompact -Items $planItems -EntryScriptPath (Join-Path $scriptRoot 'app.ps1') -ProgressCallback $cliWorkerProgress
       Write-Host ("Done. Applied {0} change(s); failed: {1}." -f $elevResult.Applied, @($elevResult.Failed).Count)
       exit 0
     } catch {

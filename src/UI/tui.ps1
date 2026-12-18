@@ -599,7 +599,11 @@ function Show-ScanReconcileView {
       if (Read-TuiConfirmation -ViewTitle 'Scan & Reconcile' -LeftContext @("Root: $RootPath") -Prompt 'Apply protected items via elevation?' -Detail $elevDetail) {
         Show-TuiProgressFrame -Title 'Scan & Reconcile' -ProgressLabel 'RECONCILE PROGRESS:' -Percent 50 -Status 'Waiting for elevated worker (approve the UAC prompt)...' -Detail $RootPath -ContextLines @("Root: $RootPath")
         try {
-          $elevResult = Invoke-ElevatedCompact -Items $planItems -EntryScriptPath (Join-Path $scriptRoot 'app.ps1')
+          $elevWorkerProgress = {
+            param($pct, $status, $detailPath)
+            Show-TuiProgressFrame -Title 'Scan & Reconcile' -ProgressLabel 'RECONCILE PROGRESS:' -Percent $pct -Status "Elevated worker: $status" -Detail $detailPath -ContextLines @("Root: $RootPath", "Findings: $($planItems.Count)")
+          }
+          $elevResult = Invoke-ElevatedCompact -Items $planItems -EntryScriptPath (Join-Path $scriptRoot 'app.ps1') -ProgressCallback $elevWorkerProgress
           $elevMsg = "Applied $($elevResult.Applied) change(s)."
           if (@($elevResult.Failed).Count -gt 0) { $elevMsg += " $(@($elevResult.Failed).Count) failed." }
           Show-PauseMessage -ViewTitle 'Scan & Reconcile' -LeftContext @("Root: $RootPath") -Message $elevMsg -Color $(if (@($elevResult.Failed).Count -eq 0) { 'Green' } else { 'Yellow' })

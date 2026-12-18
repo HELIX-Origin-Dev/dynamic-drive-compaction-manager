@@ -43,23 +43,51 @@ function Request-DdcmElevatedRestart {
 # temp JSON file, the worker (app.ps1 -ElevatedWorker) applies it and
 # writes a result JSON, and the caller merges that result and continues
 # in place. Throws when elevation is cancelled or no result comes back.
+# An elevated process always gets its OWN console window under UAC (it
+# cannot share the parent's), so the worker launches minimized and
+# streams progress lines to a temp JSONL file; the parent polls that
+# file and forwards progress to its ProgressCallback, so the ACTIVE
+# window tells the story while the worker window stays out of the way.
 function Invoke-ElevatedCompact {
   param(
     [Parameter(Mandatory = $true)][object[]]$Items,
-    [Parameter(Mandatory = $true)][string]$EntryScriptPath
+    [Parameter(Mandatory = $true)][string]$EntryScriptPath,
+    [scriptblock]$ProgressCallback
   )
 
   $token = [Guid]::NewGuid().ToString('N')
   $planFile = Join-Path ([IO.Path]::GetTempPath()) "ddcm-elev-plan-$token.json"
   $resultFile = Join-Path ([IO.Path]::GetTempPath()) "ddcm-elev-result-$token.json"
+  $progressFile = Join-Path ([IO.Path]::GetTempPath()) "ddcm-elev-progress-$token.jsonl"
   try {
     $planJson = @($Items | ForEach-Object { @{ Path = [string]$_.Path; Action = [string]$_.Action } }) | ConvertTo-Json -Depth 3
     Set-Content -LiteralPath $planFile -Value $planJson -Encoding UTF8
 
     $psExe = (Get-Process -Id $PID).Path
     if (-not $psExe) { $psExe = 'powershell.exe' }
-    $argList = '-NoProfile -ExecutionPolicy Bypass -File "' + $EntryScriptPath + '" -ElevatedWorker -WorkerPlanFile "' + $planFile + '" -WorkerResultFile "' + $resultFile + '"'
-    $proc = Start-Process -FilePath $psExe -ArgumentList $argList -Verb RunAs -Wait -PassThru
+    $argList = '-NoProfile -ExecutionPolicy Bypass -File "' + $EntryScriptPath + '" -ElevatedWorker -WorkerPlanFile "' + $planFile + '" -WorkerResultFile "' + $resultFile + '" -WorkerProgressFile "' + $progressFile + '"'
+    $proc = Start-Process -FilePath $psExe -ArgumentList $argList -Verb RunAs -WindowStyle Minimized -PassThru
+
+    # Poll worker progress into the caller's callback until it exits.
+    $seenLines = 0
+    $drainProgress = {
+      if ($ProgressCallback -and (Test-Path -LiteralPath $progressFile)) {
+        $lines = @(Get-Content -LiteralPath $progressFile -ErrorAction SilentlyContinue)
+        for ($li = $seenLines; $li -lt $lines.Count; $li++) {
+          try {
+            $o = $lines[$li] | ConvertFrom-Json
+            $null = & $ProgressCallback ([int]$o.pct) ([string]$o.status) ([string]$o.detail)
+          } catch { }
+        }
+        $seenLines = $lines.Count
+      }
+    }
+    while (-not $proc.HasExited) {
+      & $drainProgress
+      Start-Sleep -Milliseconds 250
+      $proc.Refresh()
+    }
+    & $drainProgress
 
     if (-not (Test-Path -LiteralPath $resultFile)) {
       throw "elevated worker produced no result (exit $($proc.ExitCode))"
@@ -69,5 +97,6 @@ function Invoke-ElevatedCompact {
   } finally {
     if (Test-Path -LiteralPath $planFile) { Remove-Item -LiteralPath $planFile -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $resultFile) { Remove-Item -LiteralPath $resultFile -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $progressFile) { Remove-Item -LiteralPath $progressFile -Force -ErrorAction SilentlyContinue }
   }
 }

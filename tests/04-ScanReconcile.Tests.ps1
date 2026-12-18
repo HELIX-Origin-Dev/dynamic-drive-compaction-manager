@@ -106,9 +106,10 @@ $script:ProbeFailExisting = $false; $script:IsAdmin = $true
 # state preserved), the live in-process plan never runs.
 $script:elevatedTaken = $false
 function Invoke-ElevatedCompact {
-  param([object[]]$Items, [string]$EntryScriptPath)
+  param([object[]]$Items, [string]$EntryScriptPath, [scriptblock]$ProgressCallback)
   $script:elevatedTaken = $true
   $script:elevatedItems = @($Items)
+  if ($ProgressCallback) { $null = & $ProgressCallback 50 '1 / 2' 'D:\a.txt' }
   return [pscustomobject]@{ Applied = @($Items).Count; Failed = @() }
 }
 $script:LastOutput = @()
