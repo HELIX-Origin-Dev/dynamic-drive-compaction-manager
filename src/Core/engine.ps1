@@ -307,7 +307,13 @@ public static class HelixNtfsCompression {
     if ($ProgressCallback) {
       $null = & $ProgressCallback ([Math]::Min(100, $pct)) "$done / $($Items.Count)" $Shown
     } else {
-      Write-Progress -Activity 'Applying compression changes' -Status "$done / $($Items.Count)  $Shown" -PercentComplete ([Math]::Min(100, $pct))
+      # CLI host progress: truncate the path so the status line fits the
+      # console width (host bar decorations add ~40 chars).
+      $shownPath = $Shown
+      try { $hostW = $host.UI.RawUI.WindowSize.Width } catch { $hostW = 120 }
+      $budget = [Math]::Max(24, $hostW - 40)
+      if ($shownPath.Length -gt $budget) { $shownPath = '...' + $shownPath.Substring($shownPath.Length - ($budget - 3)) }
+      Write-Progress -Activity 'Applying compression changes' -Status "$done / $($Items.Count)  $shownPath" -PercentComplete ([Math]::Min(100, $pct))
     }
   }
 

@@ -584,7 +584,12 @@ function Show-ScanReconcileView {
   # when existing items actually fail the access probe. Declining
   # proceeds unelevated (failures are recorded in the result).
   if (-not $script:IsAdmin) {
-    $probeResult = Invoke-CompactPlan -Items $planItems -DryRun
+    $probeProgress = {
+      param($pct, $status, $detailPath)
+      Show-TuiProgressFrame -Title 'Scan & Reconcile' -ProgressLabel 'RECONCILE PROGRESS:' -Percent $pct -Status "Probing access: $status" -Detail $detailPath -ContextLines @("Root: $RootPath", "Findings: $($planItems.Count)")
+    }
+    Show-TuiProgressFrame -Title 'Scan & Reconcile' -ProgressLabel 'RECONCILE PROGRESS:' -Percent 0 -Status "Probing access for $($planItems.Count) change(s) ..." -Detail $RootPath -ContextLines @("Root: $RootPath", "Findings: $($planItems.Count)")
+    $probeResult = Invoke-CompactPlan -Items $planItems -ProgressCallback $probeProgress -DryRun
     $needsElevation = $false
     foreach ($failedPath in @($probeResult.Failed)) {
       if (Test-Path -LiteralPath $failedPath) { $needsElevation = $true; break }
