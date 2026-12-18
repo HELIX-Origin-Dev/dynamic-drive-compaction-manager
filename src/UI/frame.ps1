@@ -1,4 +1,4 @@
-﻿# frame.ps1 — three-pane TUI primitives shared with HELIX App Manager
+﻿# frame.ps1 — three-pane TUI primitives shared with HELIX Electron Build Manager
 # (glyphs, layout, framed boxes/bars, content-only diff updates, progress
 # formatting, maximize + size-stability wait). Dot-sourced by entry.
 

@@ -1,7 +1,7 @@
 ﻿# config.ps1 — TUI-mutable settings seed + menu model for Drive Compression
 # Manager. Dot-sourced by app.ps1 (entry), which sets $scriptRoot
 # and defines the CLI parameters ($Apply/$KeepMinMB/$MaxRatio/$KeepDirs/$Root)
-# BEFORE dot-sourcing. Mirrors HELIX App Manager's config module role.
+# BEFORE dot-sourcing. Mirrors HELIX Electron Build Manager's config module role.
 
 $SkipTop = @('$RECYCLE.BIN', 'System Volume Information', 'Recovery')
 $CompressedBit = [IO.FileAttributes]::Compressed

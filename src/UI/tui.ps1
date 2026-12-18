@@ -1,4 +1,4 @@
-﻿# tui.ps1 (rendering layer) — three-pane TUI on HELIX App Manager's frame
+﻿# tui.ps1 (rendering layer) — three-pane TUI on HELIX Electron Build Manager's frame
 # primitives (frame.ps1): framed title bar, left menu pane, DETAILS & STATUS
 # pane, wide CONSOLE pane, framed bottom bar. Frames draw once per view+size;
 # navigation/progress updates rewrite only changed interior rows.
@@ -55,7 +55,7 @@ function Get-ThreePaneGeometry {
   }
 }
 
-# Single draw entry for every TUI view (App Manager pattern): full frame on
+# Single draw entry for every TUI view (HEBM pattern): full frame on
 # view/size change, content-only row updates otherwise. Returns geometry so
 # list views can size their pages. Details/console text inset 1, wrapped
 # (details) / denoised-tail (console), colorized.
