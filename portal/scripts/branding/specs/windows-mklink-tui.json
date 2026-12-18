@@ -1,6 +1,6 @@
 {
   "name": "dynamic-drive-compaction-manager",
-  "abbreviation": "WMT",
+  "abbreviation": "WMTUI",
   "brandingDir": "../../../../../repos/dynamic-drive-compaction-manager/.github/branding",
   "profile": {
     "name": "helix-origin"
