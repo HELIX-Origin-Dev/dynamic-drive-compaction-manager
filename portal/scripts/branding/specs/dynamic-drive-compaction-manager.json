@@ -1,5 +1,6 @@
 {
   "name": "dynamic-drive-compaction-manager",
+  "abbreviation": "DDCM",
   "brandingDir": "../../../../../repos/dynamic-drive-compaction-manager/.github/branding",
   "profile": {
     "name": "helix-origin"
