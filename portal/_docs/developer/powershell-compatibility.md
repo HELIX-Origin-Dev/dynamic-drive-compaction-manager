@@ -1,5 +1,5 @@
 ---
-title: "PowerShell Compatibility"
+title: "PowerShell 5.1 & 7+ Standards"
 description: "PowerShell 5.1 + 7+ syntax constraints, UTF-8 BOM rules, and the canonical glyph trio."
 slug: "developer/powershell-compatibility"
 category: "Developer"

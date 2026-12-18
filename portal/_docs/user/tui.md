@@ -1,12 +1,24 @@
 ---
-title: "TUI Guide"
+title: "The TUI"
 description: "Dashboard, Drive Status, Settings, and the merged Scan & Reconcile flow with DRY RUN and RECONCILE modes."
-slug: "user/tui-guide"
+slug: "user/tui"
 category: "User"
 weight: 2
 ---
 
 The TUI uses the standard three-pane design: framed title bar (with `PS x.y | MODE | ADMIN|STANDARD`), an aligned actions/list pane beside **DETAILS & STATUS**, a wide **CONSOLE** pane streaming the tool's own log lines, and a framed hint bar. Frames draw once per view; navigation rewrites only changed interior rows.
+
+![Dynamic Drive Compaction Manager TUI — three-pane dashboard](/assets/img/tui-preview.png)
+
+## Layout
+
+![Dynamic Drive Compaction Manager TUI — three-pane dashboard](/assets/img/tui-preview.png)
+
+- **Title bar:** a full-width rounded bar with `DDCM` (left) and `PS x.y | MODE | ADMIN|WORKER|STANDARD` on the right.
+- **ACTIONS pane:** the dashboard menu (Scan & Reconcile, Drive Status, Settings) — actions only, short titles; the selected action's full description appears in DETAILS & STATUS. List views page by viewport rows (`Left`/`Right` jump one page).
+- **DETAILS & STATUS:** mode, size floor, ratio threshold, drive count, elevation state, and structured `CURRENT` fields during runs.
+- **CONSOLE pane:** the tool's own log lines plus the current item, tail-following; raw per-file paths stream here, never into DETAILS.
+- **Hint bar:** a framed bar with segmented `[Key] Label` hints.
 
 ## Views
 

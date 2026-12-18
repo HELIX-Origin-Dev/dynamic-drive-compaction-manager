@@ -12,7 +12,7 @@ weight: 1
 - **Shell:** Windows PowerShell **5.1** (built into Windows) or **PowerShell 7+**. The `app.cmd` launcher resolves a portable PS7 from `config\powershell.ini` first, then installed PowerShell 7, then 5.1.
 - **Privileges:** Standard user works for user-owned trees. Protected locations (other users' profiles, parts of `C:\Windows`) need elevation, which DDCM requests on demand only (see [Safety & Compaction](/user/safety-and-compaction/)).
 
-## Launching
+## Launch
 
 ### Option 1: Double-Click Launcher
 

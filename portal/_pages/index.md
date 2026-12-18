@@ -30,6 +30,7 @@ flowchart LR
 > [!TIP]
 > The simulation is the point: DRY RUN runs the whole apply against a writable-handle probe and lists predicted failures before a single byte changes.
 
+![Dynamic Drive Compaction Manager TUI — three-pane dashboard](/assets/img/tui-preview.png)
 ## How Decisions Are Made
 
 | Source | Rule |
@@ -41,5 +42,5 @@ flowchart LR
 ## Where to Start
 
 - **New users:** Read [Getting Started](/user/getting-started/) and [Safety & Compaction](/user/safety-and-compaction/).
-- **Daily workflows:** Explore [TUI Guide](/user/tui-guide/) and [CLI Reference](/user/cli-reference/).
+- **Daily workflows:** Explore [TUI Guide](/user/tui/) and [CLI Reference](/user/cli-reference/).
 - **Contributors:** See [Architecture](/developer/architecture/) and [Testing & CI](/developer/testing-and-ci/).

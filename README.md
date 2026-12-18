@@ -14,6 +14,7 @@ A measured-benefit **NTFS drive compaction reconciler** for Windows by **HELIX O
 
 - **HELIX Origin Portal:** [www.helix-origin.club](https://www.helix-origin.club/)
 
+![Dynamic Drive Compaction Manager TUI — three-pane dashboard](portal/assets/img/tui-preview.png)
 ## Key Features
 
 - **Safe by default:** a plain run is a DRY RUN simulation — scan, probe, and report with zero mutation. RECONCILE applies every finding automatically once the scan proves the benefit.
