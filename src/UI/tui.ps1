@@ -88,7 +88,10 @@ function Draw-ThreePane {
   $needsFull = (-not $script:FrameDrawn) -or ($script:DrawnKey -ne $Key) -or ($size.Width -ne $script:DrawnW) -or ($size.Height -ne $script:DrawnH)
   if ($needsFull) {
     $privLabel = 'STANDARD'
-    try { if ($script:IsAdmin) { $privLabel = 'ADMIN' } } catch { }
+    try {
+      if ($script:IsAdmin) { $privLabel = 'ADMIN' }
+      elseif ($script:ElevatedBrokerDir) { $privLabel = 'WORKER' }
+    } catch { }
     $envText = "PS $($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor) | $($script:Settings.Mode) | $privLabel"
     Clear-Host
     Write-TitleBar -Text $Title -RightText $envText -Width $geo.ContentW -Glyphs $glyphs -Left $geo.ContentX
@@ -324,7 +327,7 @@ function Invoke-TuiList {
     if ($ExtraHints) { $hints += "  $ExtraHints" }
     $listIsAdmin = $false
     try { $listIsAdmin = [bool]$script:IsAdmin } catch { }
-    if (-not $listIsAdmin) { $hints += '  [E] Elevate Admin' }
+    if (-not $listIsAdmin -and -not $script:ElevatedBrokerDir) { $hints += '  [E] Elevate Admin' }
     $hints += '  [Esc] Back'
     $null = Draw-ThreePane -Key "list|$ViewTitle|$PrimaryActionLabel" -Title $ViewTitle `
       -LeftTitle (Format-TruncatedText -Text $ViewTitle -MaxLength ([Math]::Max(4, $geo0.ListWidth - 6))) `
@@ -348,16 +351,16 @@ function Invoke-TuiList {
         return [pscustomobject]@{ Action = 'Back'; Selected = @(); Current = $null; Key = '' }
       }
       ([ConsoleKey]::E) {
-        # Relaunch elevated from any list menu (dashboard parity): the
-        # elevated instance needs no scan access probe at all.
+        # Start the resident hidden elevated broker from any list menu:
+        # one UAC consent, then elevation pipes through the broker in
+        # this window (no relaunch, no new visible window).
         $listIsAdmin = $false
         try { $listIsAdmin = [bool]$script:IsAdmin } catch { }
-        if (-not $listIsAdmin) {
+        if (-not $listIsAdmin -and -not $script:ElevatedBrokerDir) {
           try {
-            Request-DdcmElevatedRestart -EntryScriptPath (Join-Path $scriptRoot 'app.ps1')
-            try { [Console]::CursorVisible = $true } catch { }
-            Clear-Host
-            exit 0
+            if (Start-ElevatedBroker -EntryScriptPath (Join-Path $scriptRoot 'app.ps1')) {
+              return [pscustomobject]@{ Action = 'Back'; Selected = @(); Current = $null; Key = '' }
+            }
           } catch { }
         }
       }
@@ -417,12 +420,13 @@ function Start-DynamicCompressionTui {
         "Floor: $($script:Settings.KeepMinMB) MB",
         "Ratio <=: $($script:Settings.MaxRatio)",
         "Drives: $($drives.Count)",
+        $(if ($script:ElevatedBrokerDir) { 'Elevation: hidden worker active (changes apply elevated in this window).' } else { '' }),
         '',
         'NOTES:',
         'Scan measures and logs findings (resumable via the findings cache). In RECONCILE mode every mismatch is then compressed/decompressed automatically.',
         'Known lists (node_modules / media types) override scans.'
       )
-      $elevHint = if (-not $script:IsAdmin) { '[E] Elevate Admin  ' } else { '' }
+      $elevHint = if (-not $script:IsAdmin -and -not $script:ElevatedBrokerDir) { '[E] Elevate Admin  ' } else { '' }
       $null = Draw-ThreePane -Key 'dashboard' -Title 'DDCM' -LeftTitle 'ACTIONS' `
         -LeftLines $leftLines -DetailLines $detailLines `
         -BottomLeft "[Up/Dn] Move  [Enter] Open  $elevHint[Q] Quit" -BottomRight 'Dashboard'
@@ -430,11 +434,14 @@ function Start-DynamicCompressionTui {
       $k = Read-TuiKey
       if ($k.Key -eq [ConsoleKey]::UpArrow -and $cursor -gt 0) { $cursor-- }
       elseif ($k.Key -eq [ConsoleKey]::DownArrow -and $cursor -lt $menuItems.Count - 1) { $cursor++ }
-      elseif ($k.Key -eq [ConsoleKey]::Escape -or $k.KeyChar -eq 'q' -or $k.KeyChar -eq 'Q') { return }
-      elseif ($k.Key -eq [ConsoleKey]::E -and -not $script:IsAdmin) {
+      elseif ($k.Key -eq [ConsoleKey]::Escape -or $k.KeyChar -eq 'q' -or $k.KeyChar -eq 'Q') { Stop-ElevatedBroker; return }
+      elseif ($k.Key -eq [ConsoleKey]::E -and -not $script:IsAdmin -and -not $script:ElevatedBrokerDir) {
         try {
-          Request-DdcmElevatedRestart -EntryScriptPath (Join-Path $scriptRoot 'app.ps1')
-          return
+          if (Start-ElevatedBroker -EntryScriptPath (Join-Path $scriptRoot 'app.ps1')) {
+            $script:FrameDrawn = $false
+          } else {
+            Show-PauseMessage -ViewTitle 'Dashboard' -Message 'Elevation cancelled or failed: broker did not signal ready (UAC declined or timed out).' -Color Yellow
+          }
         } catch {
           Show-PauseMessage -ViewTitle 'Dashboard' -Message "Elevation cancelled or failed: $($_.Exception.Message)" -Color Yellow
         }

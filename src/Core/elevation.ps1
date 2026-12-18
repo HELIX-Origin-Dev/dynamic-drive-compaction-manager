@@ -38,6 +38,52 @@ function Request-DdcmElevatedRestart {
   Start-Process -FilePath $psExe -ArgumentList ($argList -join ' ') -Verb RunAs
 }
 
+
+# Start the resident hidden elevated broker (separate minimized process
+# that hides its own console and stays alive for later ops). One UAC
+# consent here; Invoke-ElevatedCompact then pipes every later apply
+# through the broker instead of spawning (and re-prompting) per op.
+# Returns $true when the broker signals ready within ~60s.
+function Start-ElevatedBroker {
+  param(
+    [Parameter(Mandatory = $true)][string]$EntryScriptPath
+  )
+
+  $brokerDir = Join-Path ([IO.Path]::GetTempPath()) ("ddcm-broker-" + [Guid]::NewGuid().ToString('N'))
+  $null = New-Item -ItemType Directory -Path $brokerDir -Force
+  $psExe = (Get-Process -Id $PID).Path
+  if (-not $psExe) { $psExe = 'powershell.exe' }
+  $argList = '-NoProfile -ExecutionPolicy Bypass -File "' + $EntryScriptPath + '" -ElevatedBroker -BrokerDir "' + $brokerDir + '"'
+  try {
+    $proc = Start-Process -FilePath $psExe -ArgumentList $argList -Verb RunAs -WindowStyle Minimized -PassThru
+  } catch {
+    Remove-Item -LiteralPath $brokerDir -Recurse -Force -ErrorAction SilentlyContinue
+    throw
+  }
+  $readyFile = Join-Path $brokerDir 'broker-ready.flag'
+  for ($try = 0; $try -lt 240; $try++) {
+    if (Test-Path -LiteralPath $readyFile) {
+      $script:ElevatedBrokerDir = $brokerDir
+      return $true
+    }
+    if ($proc.HasExited) { break }
+    Start-Sleep -Milliseconds 250
+    $proc.Refresh()
+  }
+  try { Set-Content -LiteralPath (Join-Path $brokerDir 'broker-stop.flag') -Value '' } catch { }
+  Remove-Item -LiteralPath $brokerDir -Recurse -Force -ErrorAction SilentlyContinue
+  return $false
+}
+
+# Ask the broker to exit (it checks between ops) and forget it locally.
+function Stop-ElevatedBroker {
+  $brokerDir = $null
+  try { $brokerDir = [string]$script:ElevatedBrokerDir } catch { }
+  if (-not $brokerDir) { return }
+  try { Set-Content -LiteralPath (Join-Path $brokerDir 'broker-stop.flag') -Value '' } catch { }
+  try { $script:ElevatedBrokerDir = $null } catch { }
+}
+
 # Run the compact plan in an elevated worker process and WAIT for it, so
 # the caller (TUI session / CLI scan state) survives: plan goes out via a
 # temp JSON file, the worker (app.ps1 -ElevatedWorker) applies it and
@@ -59,6 +105,67 @@ function Invoke-ElevatedCompact {
   $planFile = Join-Path ([IO.Path]::GetTempPath()) "ddcm-elev-plan-$token.json"
   $resultFile = Join-Path ([IO.Path]::GetTempPath()) "ddcm-elev-result-$token.json"
   $progressFile = Join-Path ([IO.Path]::GetTempPath()) "ddcm-elev-progress-$token.jsonl"
+
+  # Broker path: a resident hidden broker (started by [E]) is alive —
+  # hand the plan over via its command file and pipe progress/results
+  # back here. No second UAC prompt, no new visible window.
+  $brokerDir = $null
+  try { $brokerDir = [string]$script:ElevatedBrokerDir } catch { }
+  if ($brokerDir -and (Test-Path -LiteralPath (Join-Path $brokerDir 'broker-ready.flag'))) {
+    $brokerAlive = $true
+    $pidFile = Join-Path $brokerDir 'broker.pid'
+    if (Test-Path -LiteralPath $pidFile) {
+      $brokerPid = 0
+      try { $brokerPid = [int](Get-Content -LiteralPath $pidFile -Raw) } catch { }
+      if ($brokerPid -gt 0 -and -not (Get-Process -Id $brokerPid -ErrorAction SilentlyContinue)) { $brokerAlive = $false }
+    }
+    if ($brokerAlive) {
+      $brokerRan = $false
+      try {
+        $bPlanFile = Join-Path $brokerDir "plan-$token.json"
+        $bResultFile = Join-Path $brokerDir "result-$token.json"
+        $bProgressFile = Join-Path $brokerDir "progress-$token.jsonl"
+        $bPlanJson = @($Items | ForEach-Object { @{ Path = [string]$_.Path; Action = [string]$_.Action } }) | ConvertTo-Json -Depth 3
+        Set-Content -LiteralPath $bPlanFile -Value $bPlanJson -Encoding UTF8
+        $cmdTmp = Join-Path $brokerDir "cmd-$token.tmp"
+        [pscustomobject]@{ PlanFile = $bPlanFile; ResultFile = $bResultFile; ProgressFile = $bProgressFile } |
+          ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $cmdTmp -Encoding UTF8
+        Move-Item -LiteralPath $cmdTmp -Destination (Join-Path $brokerDir 'cmd.json') -Force
+        $brokerRan = $true
+        $seenLines = 0
+        $drainBrokerProgress = {
+          if ($ProgressCallback -and (Test-Path -LiteralPath $bProgressFile)) {
+            $lines = @(Get-Content -LiteralPath $bProgressFile -ErrorAction SilentlyContinue)
+            for ($li = $seenLines; $li -lt $lines.Count; $li++) {
+              try {
+                $o = $lines[$li] | ConvertFrom-Json
+                $null = & $ProgressCallback ([int]$o.pct) ([string]$o.status) ([string]$o.detail)
+              } catch { }
+            }
+            $seenLines = $lines.Count
+          }
+        }
+        while (-not (Test-Path -LiteralPath $bResultFile)) {
+          & $drainBrokerProgress
+          $brokerPidNow = 0
+          try { $brokerPidNow = [int](Get-Content -LiteralPath $pidFile -Raw) } catch { }
+          if ($brokerPidNow -gt 0 -and -not (Get-Process -Id $brokerPidNow -ErrorAction SilentlyContinue)) {
+            throw 'elevated broker exited before completing the operation'
+          }
+          Start-Sleep -Milliseconds 250
+        }
+        & $drainBrokerProgress
+        $bRes = Get-Content -LiteralPath $bResultFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not [bool]$bRes.Success) { throw [string]$bRes.Error }
+        return [pscustomobject]@{ Applied = [int]$bRes.Applied; Failed = @($bRes.Failed) }
+      } catch {
+        if ($brokerRan -and (Test-Path -LiteralPath (Join-Path $brokerDir 'cmd.json') -ErrorAction SilentlyContinue) -eq $false) { throw }
+        if ($brokerRan) { throw }
+        # broker unavailable before taking the op: fall through to one-shot worker
+      }
+    }
+  }
+
   try {
     $planJson = @($Items | ForEach-Object { @{ Path = [string]$_.Path; Action = [string]$_.Action } }) | ConvertTo-Json -Depth 3
     Set-Content -LiteralPath $planFile -Value $planJson -Encoding UTF8
