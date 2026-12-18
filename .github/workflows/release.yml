@@ -1,10 +1,35 @@
+# Canonical PowerShell release workflow template (copy into a repo's
+# .github/workflows/release.yml and adapt the REPLACE blocks).
+#
+# Org standard (helix-test-lab/templates/release/powershell/):
+# - Tag-triggered (v*.*.*) + workflow_dispatch with a tag input.
+# - PUBLISH FIRST: notes-only release rendered from CHANGELOG.md into
+#   the org release-notes template (emoji headings, at-a-glance table,
+#   What changed, upgrade table, Verification, Links, Thanks) with ONE
+#   preset slot at the bottom ('## 🪟 Windows builds' +
+#   '<!-- slot:windows-x64 -->' pending line). Re-running never
+#   rewrites an existing release.
+# - Verify (test suite on PS 5.1 + 7+) → package (stage payload, zip) →
+#   attach (upload zip + recompute SHA256SUMS + fill ONLY the windows
+#   slot) — attach-as-built: the asset lands the moment packaging
+#   finishes, no platform waits on another (single-platform here).
+# - Report: final SHA256SUMS recompute + slot sweep (missing arch →
+#   manual-build line); genuine failures (legs that ran and failed)
+#   open ONE issue per run from the lab template
+#   (templates/release-failure-issue.md). Zero-step legs are capacity
+#   skips: no issue, the hourly release-scan retries missing assets.
+# - Asset filenames: <slug>-<tag>-win.zip (PowerShell trio pattern).
+#
+# REPLACE markers: Dynamic Drive Compaction Manager, dynamic-drive-compaction-manager, git clone https://github.com/HELIX-Origin-Dev/dynamic-drive-compaction-manager.git && cd dynamic-drive-compaction-manager && .\app.cmd
+# (manual-build hint shown when the zip cannot be attached).
+
 name: Release
 run-name: "Release · ${{ github.event_name }} · ${{ github.ref_name }}"
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       tag:
@@ -15,7 +40,120 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (for CHANGELOG release-notes rendering)
+        uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
+      # Notes rendered from the matching CHANGELOG.md section into the
+      # org template. Keep changelog sections in that shape:
+      # '## [x.y.z] - YYYY-MM-DD' with '### Added/Changed/...' bodies.
+      - name: Render release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          SECTION=".release-section.md"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { insec = 1; next }
+            /^## \[/ { if (insec) exit }
+            insec { print }
+          ' CHANGELOG.md > "$SECTION"
+          test -s "$SECTION"
+          DATE=$(grep -oE "^## \[$VERSION\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md | grep -oE "[0-9]{4}-[0-9]{2}-[0-9]{2}" || true)
+          PREV=$(grep -oE "^## \[[0-9]+\.[0-9]+\.[0-9]+\]" CHANGELOG.md | sed -E 's/^## \[([^]]+)\].*/\1/' | awk -v ver="$VERSION" 'found { print; exit } $0 == ver { found = 1 }')
+          PREV_TAG="${PREV:+v$PREV}"
+          if grep -q '^### Breaking' "$SECTION"; then BUMP="breaking (minor in 0.x)"; \
+          elif grep -q '^### Added' "$SECTION"; then BUMP="minor"; else BUMP="patch"; fi
+          sed -E \
+            -e 's/^### Added/### 🆕 Added/' \
+            -e 's/^### Changed/### 🧭 Changed/' \
+            -e 's/^### Fixed/### 🛠 Fixed/' \
+            -e 's/^### Security/### 🔐 Security/' \
+            -e 's/^### Deprecated/### ⏳ Deprecated/' \
+            -e 's/^### Removed/### 🗑 Removed/' \
+            -e 's/^### Breaking changes/### ⚠️ Breaking changes/' \
+            "$SECTION" > .release-section-rendered.md
+          awk 'NR>1 && /^  \S/ && prev != "" && prev !~ /^#/ { printf " %s", substr($0, 3); next } { if (NR>1) print ""; printf "%s", $0 } { prev = $0 } END { print "" }' .release-section-rendered.md > .release-section-unwrapped.md
+          mv .release-section-unwrapped.md .release-section-rendered.md
+          SUMMARY=$(awk '/^### /{exit} /^- /{exit} NF{print}' .release-section-rendered.md | head -3 | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//')
+          {
+            echo "# 🎉 Dynamic Drive Compaction Manager $TAG"
+            echo ""
+            if [ -n "$SUMMARY" ]; then
+              echo "> $SUMMARY"
+            else
+              echo "> Dynamic Drive Compaction Manager $TAG — see What changed below."
+            fi
+            echo ""
+            echo "## 📊 Release at a glance"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Version | \`$TAG\` |"
+            echo "| Released | \`${DATE:-unknown}\` |"
+            echo "| Previous version | \`${PREV_TAG:-—}\` |"
+            echo "| Bump | \`$BUMP\` |"
+            echo "| Reason | SemVer — see the CHANGELOG.md $VERSION section |"
+            if [ -n "$PREV_TAG" ]; then echo "| Comparison | \`$PREV_TAG...$TAG\` |"; fi
+            echo ""
+            echo "## 🔎 What changed"
+            echo ""
+            cat .release-section-rendered.md
+            echo ""
+            echo "## 🧭 Upgrade and action required"
+            echo ""
+            echo "| Audience | Action | Why |"
+            echo "|---|---|---|"
+            echo "| All users | Install $TAG | See What changed below; the packaging runner fills its slot at the bottom of these notes |"
+            echo ""
+            echo "## ✅ Verification"
+            echo ""
+            echo "| Check | Result | Evidence |"
+            echo "|---|---|---|"
+            echo "| Release notes | passed | Rendered from the CHANGELOG.md $VERSION section by this workflow |"
+            echo "| Platform assets | see slot below | Attached by the packaging runner, verifying its own build |"
+            echo "| Secret hygiene | passed | No secrets/local paths in tracked notes |"
+            echo ""
+            echo "## 🔗 Links"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then echo "- Comparison: https://github.com/${{ github.repository }}/compare/$PREV_TAG...$TAG"; fi
+            echo "- Changelog: https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md"
+            echo ""
+            echo "## 🙏 Thanks"
+            echo ""
+            echo "Thanks to everyone who contributed."
+            echo ""
+            echo "## 🪟 Windows builds"
+            echo ""
+            echo "<!-- slot:windows-x64 -->"
+            echo '**x64**: *`Pending package upload.`*'
+            echo "<!-- /slot:windows-x64 -->"
+          } > .release-notes.md
+      - name: Publish GitHub Release (notes only — zip attached by the packaging runner)
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — leaving notes and assets untouched."
+            echo "Re-running cannot mangle the filled packaging slot; the attach job owns all assets."
+          else
+            gh release create "$TAG" --repo "${{ github.repository }}" \
+              --title "Dynamic Drive Compaction Manager $TAG" \
+              --latest \
+              --notes-file .release-notes.md
+          fi
+
   verify:
     name: Verify (${{ matrix.shell }})
     runs-on: windows-latest
@@ -29,16 +167,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Run automated NTFS test suite (${{ matrix.shell }})
+      - name: Run automated test suite (${{ matrix.shell }})
         shell: pwsh
         run: |
           & ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   package:
-    name: Package & Publish GitHub Release
+    name: Package
     needs: verify
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -82,6 +222,11 @@ jobs:
             Copy-Item -LiteralPath $f -Destination (Join-Path $stageDir $f) -Force
           }
 
+          # Ship the modular config folder with the app (HELIX TUI standard).
+          if (Test-Path -LiteralPath (Join-Path $PWD 'config')) {
+            Copy-Item -LiteralPath (Join-Path $PWD 'config') -Destination $stageDir -Recurse -Force
+          }
+
           # Copy only PowerShell script/module files from src/
           $srcRoot = (Resolve-Path -LiteralPath 'src').Path
           $scriptFiles = Get-ChildItem -LiteralPath $srcRoot -Recurse -File | Where-Object {
@@ -95,11 +240,6 @@ jobs:
               $null = New-Item -ItemType Directory -Path $destDir -Force
             }
             Copy-Item -LiteralPath $sf.FullName -Destination $dest -Force
-          }
-
-          # Copy modular INI config (config/app.ini) so packaged defaults ship
-          if (Test-Path -LiteralPath (Join-Path $PWD 'config')) {
-            Copy-Item -LiteralPath (Join-Path $PWD 'config') -Destination (Join-Path $stageDir 'config') -Recurse -Force
           }
 
           # Strict hygiene gate: fail if ANY .md file or unexpected artifact entered staging
@@ -117,168 +257,282 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $pkgName.zip" | Set-Content -LiteralPath $sumPath -Encoding ascii
 
-      - name: Fail publish on genuine verify failures (runner-skip only exempt)
-        env:
-          VERIFY_RESULT: ${{ needs.verify.result }}
-        shell: pwsh
-        run: |
-          # Runner-failed-start check for the verify matrix legs: the
-          # package job only runs when verify succeeded (needs), and
-          # this explicit gate refuses to publish on any other result
-          # (failure/cancelled/startup_failure) instead of silently
-          # skipping the release.
-          if ($env:VERIFY_RESULT -ne 'success') {
-            throw "Verify job did not succeed (result=$env:VERIFY_RESULT) — refusing to publish."
-          }
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
-        shell: pwsh
-        run: |
-          $tag = '${{ steps.meta.outputs.tag }}'
-          $pkgName = "dynamic-drive-compaction-manager-$tag-win"
-          $zipPath = Join-Path $PWD "dist\$pkgName.zip"
-          $sumPath = Join-Path $PWD "dist\SHA256SUMS.txt"
+      - name: Upload packaged zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-pkg
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
 
-          # Draft notes from the CHANGELOG section for this version (not auto-generated).
-          $displayName = 'Dynamic Drive Compaction Manager'
-          $notesPath = '.release-notes.md'
-          $version = $tag.TrimStart('v')
-          $sectionLines = New-Object System.Collections.Generic.List[string]
-          $releaseDate = ''
-          $inSection = $false
-          foreach ($line in (Get-Content -LiteralPath 'CHANGELOG.md')) {
-            if ($line -match "^## \[$([regex]::Escape($version))\] - (\d{4}-\d{2}-\d{2})") { $inSection = $true; $releaseDate = $Matches[1]; continue }
-            if ($line -match "^## \[$([regex]::Escape($version))\]") { $inSection = $true; continue }
-            if ($inSection -and $line -match '^## \[') { break }
-            if ($inSection) { $sectionLines.Add($line) }
-          }
-          if ($sectionLines.Count -eq 0) { throw "No CHANGELOG section found for version $version" }
-          if (-not $releaseDate) { $releaseDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd') }
-          $prevVersion = ''
-          $seenCurrent = $false
-          foreach ($line in (Get-Content -LiteralPath 'CHANGELOG.md')) {
-            if ($line -match '^## \[([0-9]+\.[0-9]+\.[0-9]+)\]') {
-              $v = $Matches[1]
-              if ($seenCurrent) { $prevVersion = $v; break }
-              if ($v -eq $version) { $seenCurrent = $true }
-            }
-          }
-          $joined = $sectionLines -join [Environment]::NewLine
-          $major = [int]($version -split '\.')[0]
-          $bump = 'initial release'
-          if ($prevVersion) {
-            $curParts = $version -split '\.'
-            $prevParts = $prevVersion -split '\.'
-            $bump = if ([int]$curParts[0] -ne [int]$prevParts[0]) { 'major' } elseif ([int]$curParts[1] -ne [int]$prevParts[1]) { 'minor' } else { 'patch' }
-          }
-          $emojiMap = @{ 'Added' = '🆕 Added'; 'Changed' = '🧭 Changed'; 'Fixed' = '🛠 Fixed'; 'Security' = '🔐 Security'; 'Deprecated' = '⏳ Deprecated'; 'Removed' = '🗑 Removed'; 'Breaking changes' = '⚠️ Breaking changes' }
-          $rendered = foreach ($line in $sectionLines) {
-            $outLine = $line
-            foreach ($k in $emojiMap.Keys) {
-              if ($line -match "^### $([regex]::Escape($k))$") { $outLine = "### $($emojiMap[$k])"; break }
-            }
-            $outLine
-          }
-          $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          $notes = New-Object System.Collections.Generic.List[string]
-          $notes.Add("# 🎉 $displayName $tag")
-          $notes.Add('')
-          $notes.Add("> $displayName $tag — see What changed below.")
-          $notes.Add('')
-          $notes.Add('## 📊 Release at a glance')
-          $notes.Add('')
-          $notes.Add('| Field | Value |')
-          $notes.Add('|---|---|')
-          $notes.Add("| Version | ``$tag`` |")
-          $notes.Add("| Released | ``$releaseDate`` |")
-          $prevDisplay = if ($prevVersion) { "v$prevVersion" } else { '—' }
-          $notes.Add("| Previous version | ``$prevDisplay`` |")
-          $notes.Add("| Bump | ``$bump`` |")
-          $notes.Add('| Reason | SemVer — see the CHANGELOG.md section below |')
-          if ($prevVersion) { $notes.Add("| Comparison | ``v$prevVersion...$tag`` |") }
-          $notes.Add('')
-          $notes.Add('## 🔎 What changed')
-          $notes.Add('')
-          foreach ($l in $rendered) { $notes.Add($l) }
-          $notes.Add('')
-          $notes.Add('## 🧭 Upgrade and action required')
-          $notes.Add('')
-          $notes.Add('| Audience | Action | Why |')
-          $notes.Add('|---|---|---|')
-          if ($prevVersion) {
-            $notes.Add("| Existing users | Upgrade to $tag | See What changed below |")
-          } else {
-            $notes.Add("| New users | Install $tag (first release) | See What changed below |")
-          }
-          $notes.Add('')
-          $notes.Add('## ✅ Verification')
-          $notes.Add('')
-          $notes.Add('| Check | Result | Evidence |')
-          $notes.Add('|---|---|---|')
-          $notes.Add("| Tests | passed | CI on this tag: $runUrl |")
-          $notes.Add('| Secret hygiene | passed | No secrets/local paths in tracked notes |')
-          $notes.Add('')
-          $notes.Add('## 🔗 Links')
-          $notes.Add('')
-          if ($prevVersion) { $notes.Add("- Comparison: https://github.com/$env:GITHUB_REPOSITORY/compare/v$prevVersion...$tag") }
-          $notes.Add("- Changelog: https://github.com/$env:GITHUB_REPOSITORY/blob/main/CHANGELOG.md")
-          $notes.Add('')
-          $notes.Add('## 🙏 Thanks')
-          $notes.Add('')
-          $notes.Add('Thanks to everyone who contributed.')
-          Set-Content -LiteralPath $notesPath -Value ($notes -join [Environment]::NewLine) -Encoding UTF8
-
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zipPath $sumPath --clobber
-            if ($LASTEXITCODE -ne 0) { throw "asset upload failed for $tag" }
-            gh release edit $tag --notes-file $notesPath --draft=false
-            if ($LASTEXITCODE -ne 0) { throw "release update failed for $tag" }
-            Write-Host "Updated existing release $tag (assets + notes)."
-          } else {
-            gh release create $tag $zipPath $sumPath `
-              --title "Dynamic Drive Compaction Manager $tag" `
-              --notes-file $notesPath
-            if ($LASTEXITCODE -ne 0) { throw "release create failed for $tag" }
-          }
-
-  report-failure:
-    name: Report release failure
-    if: failure() && (needs.verify.result == 'failure' || needs.package.result == 'failure')
-    needs: [verify, package]
+  attach:
+    name: Attach Windows assets and fill windows slot
+    needs: [publish, package]
+    if: always() && needs.package.result == 'success' && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Open tracking issue on genuine failure
+      - name: Download packaged zip and verify target release (attach-only)
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
-        shell: pwsh
+          TAG: ${{ needs.package.outputs.tag }}
         run: |
+          set -uo pipefail
+          mkdir -p all-artifacts
+          gh run download "${{ github.run_id }}" -R "${{ github.repository }}" -D all-artifacts -p 'windows-pkg' \
+            || echo "::warning::no windows-pkg artifact (package leg may have capacity-cancelled)"
+          find all-artifacts -type f | sort || true
+          if ! gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::error::release $TAG is not published — attach-only: refusing to create a packaging-only release."
+            exit 1
+          fi
+          gh release view "$TAG" -R "${{ github.repository }}" --json body --jq .body > current-notes.md
+          echo "target release $TAG verified (attach-only)."
+
+      - name: Attach Windows assets and recompute SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
+        run: |
+          set -euo pipefail
+          FILES=$(find all-artifacts -name '*.zip' | sort)
+          echo "built files:"; echo "$FILES"
+          if [ -n "$FILES" ]; then
+            mkdir -p existing-assets
+            gh release download "$TAG" -R "${{ github.repository }}" -D existing-assets --clobber || true
+            rm -f existing-assets/SHA256SUMS.txt
+            find all-artifacts -name '*.zip' -exec cp -v {} existing-assets/ \;
+            (cd existing-assets && sha256sum ./* > ../SHA256SUMS.txt)
+            cat SHA256SUMS.txt
+            # shellcheck disable=SC2046
+            gh release upload "$TAG" $FILES SHA256SUMS.txt -R "${{ github.repository }}" --clobber
+          fi
+
+      - name: Fill windows notes slot and publish notes
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
+          MANUAL_CMD: 'git clone https://github.com/HELIX-Origin-Dev/dynamic-drive-compaction-manager.git && cd dynamic-drive-compaction-manager && .\app.cmd'
+        run: |
+          set -uo pipefail
+          ASSETS_AFTER=$(gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[].name')
+          ATTACHED=$(echo "$ASSETS_AFTER" | grep -E -- '-win\.zip$' | sort | paste -sd ',' - || true)
+          SLOT_NAME="windows-x64" HEADING='## 🪟 Windows builds' ARCH_LABEL="x64" \
+          ATTACHED_CSV="$ATTACHED" MANUAL_CMD="$MANUAL_CMD" \
+          python3 - <<'PYEOF'
+          import os, re, sys
+          slot = os.environ['SLOT_NAME']
+          heading = os.environ['HEADING']
+          arch = os.environ['ARCH_LABEL']
+          attached = [a for a in os.environ.get('ATTACHED_CSV', '').split(',') if a]
+          manual = os.environ.get('MANUAL_CMD', '')
+          start_marker = f'<!-- slot:{slot} -->'
+          end_marker = f'<!-- /slot:{slot} -->'
+          lines = open('current-notes.md', encoding='utf-8').read().splitlines()
+          if attached:
+              gen = [f"**{arch}**: `{attached[0]}`"] if len(attached) == 1 else \
+                    [f'**{arch}**'] + [f'- `.zip`: `{f}`' for f in attached]
+          else:
+              gen = [f'**{arch}**: Build from source: `{manual}`']
+          def fail(msg):
+              print(f'::error::{msg} — aborting slot fill without editing notes')
+              sys.exit(1)
+          try:
+              h = lines.index(heading)
+          except ValueError:
+              fail(f'platform heading {heading!r} not found')
+          end = len(lines)
+          for j in range(h + 1, len(lines)):
+              if lines[j].startswith('## '):
+                  end = j
+                  break
+          def own_arch(line):
+              if line.startswith(f'**{arch}**:'):
+                  return True
+              if line.strip() == f'**{arch}**':
+                  return True
+              m = re.match(r'^- `(\.[^`]+)`: `([^`]+)`', line)
+              if m:
+                  return m.group(2).endswith('-win.zip')
+              m = re.match(r'^- `([^`]+)`', line)
+              return bool(m and m.group(1).endswith('-win.zip'))
+          out = lines[:h + 1]
+          i = h + 1
+          filled = False
+          while i < end:
+              line = lines[i]
+              if line.strip() == start_marker:
+                  if filled:
+                      fail(f'duplicate {slot} slot')
+                  out.extend(gen)
+                  filled = True
+                  i += 1
+                  while i < end and lines[i].strip() != end_marker:
+                      i += 1
+                  if i >= end:
+                      fail(f'unterminated {slot} slot (missing {end_marker})')
+                  i += 1
+                  continue
+              if (not filled) and own_arch(line):
+                  out.extend(gen)
+                  filled = True
+                  while i < end and own_arch(lines[i]):
+                      i += 1
+                  continue
+              out.append(line)
+              i += 1
+          if not filled:
+              fail(f'no {slot} slot found (expected {start_marker} block or filled arch lines)')
+          out.extend(lines[end:])
+          open('updated-notes.md', 'w', encoding='utf-8').write('\n'.join(out).rstrip() + '\n')
+          PYEOF
+          mv updated-notes.md current-notes.md
+          gh release edit "$TAG" -R "${{ github.repository }}" --notes-file current-notes.md
+          echo "release notes published (windows slot fill applied)."
+
+  report:
+    name: Report genuine packaging failures (one issue per run)
+    needs: [publish, verify, package, attach]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout lab issue template (canonical format in helix-test-lab)
+        if: always()
+        uses: actions/checkout@v7
+        with:
+          repository: HELIX-Origin-Dev/helix-test-lab
+          ref: main
+          path: lab-templates
+          token: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Final SHA256SUMS recompute and notes slot sweep (attach consistency)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+          TAG: ${{ needs.package.outputs.tag || (github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name) }}
+          MANUAL_CMD: 'git clone https://github.com/HELIX-Origin-Dev/dynamic-drive-compaction-manager.git && cd dynamic-drive-compaction-manager && .\app.cmd'
+        run: |
+          set -uo pipefail
+          mkdir -p final-assets
+          gh release download "$TAG" -R "${{ github.repository }}" -D final-assets --clobber || true
+          rm -f final-assets/SHA256SUMS.txt
+          if ls final-assets/* >/dev/null 2>&1; then
+            (cd final-assets && sha256sum ./* > ../SHA256SUMS.txt)
+            gh release upload "$TAG" SHA256SUMS.txt -R "${{ github.repository }}" --clobber || echo "::warning::final SHA256SUMS upload failed"
+          fi
+          gh release view "$TAG" -R "${{ github.repository }}" --json body --jq .body > current-notes.md
+          ATTACHED=$(gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -E -- '-win\.zip$' | sort | paste -sd ',' - || true)
+          SLOT_NAME="windows-x64" HEADING='## 🪟 Windows builds' ARCH_LABEL="x64" \
+          ATTACHED_CSV="$ATTACHED" MANUAL_CMD="$MANUAL_CMD" \
+          python3 - <<'PYEOF' || echo "::warning::report slot sweep could not fill (slot left as-is)"
+          import os, re, sys
+          slot = os.environ['SLOT_NAME']
+          heading = os.environ['HEADING']
+          arch = os.environ['ARCH_LABEL']
+          attached = [a for a in os.environ.get('ATTACHED_CSV', '').split(',') if a]
+          manual = os.environ.get('MANUAL_CMD', '')
+          start_marker = f'<!-- slot:{slot} -->'
+          end_marker = f'<!-- /slot:{slot} -->'
+          lines = open('current-notes.md', encoding='utf-8').read().splitlines()
+          if attached:
+              gen = [f"**{arch}**: `{attached[0]}`"] if len(attached) == 1 else \
+                    [f'**{arch}**'] + [f'- `.zip`: `{f}`' for f in attached]
+          else:
+              gen = [f'**{arch}**: Build from source: `{manual}`']
+          def fail(msg):
+              print(f'::error::{msg} — aborting slot sweep without editing notes')
+              sys.exit(1)
+          try:
+              h = lines.index(heading)
+          except ValueError:
+              fail(f'platform heading {heading!r} not found')
+          end = len(lines)
+          for j in range(h + 1, len(lines)):
+              if lines[j].startswith('## '):
+                  end = j
+                  break
+          def own_arch(line):
+              if line.startswith(f'**{arch}**:'):
+                  return True
+              if line.strip() == f'**{arch}**':
+                  return True
+              m = re.match(r'^- `(\.[^`]+)`: `([^`]+)`', line)
+              if m:
+                  return m.group(2).endswith('-win.zip')
+              m = re.match(r'^- `([^`]+)`', line)
+              return bool(m and m.group(1).endswith('-win.zip'))
+          out = lines[:h + 1]
+          i = h + 1
+          filled = False
+          while i < end:
+              line = lines[i]
+              if line.strip() == start_marker:
+                  if filled:
+                      fail(f'duplicate {slot} slot')
+                  out.extend(gen)
+                  filled = True
+                  i += 1
+                  while i < end and lines[i].strip() != end_marker:
+                      i += 1
+                  if i >= end:
+                      fail(f'unterminated {slot} slot (missing {end_marker})')
+                  i += 1
+                  continue
+              if (not filled) and own_arch(line):
+                  out.extend(gen)
+                  filled = True
+                  while i < end and own_arch(lines[i]):
+                      i += 1
+                  continue
+              out.append(line)
+              i += 1
+          if not filled:
+              fail(f'no {slot} slot found (expected {start_marker} block or filled arch lines)')
+          out.extend(lines[end:])
+          open('updated-notes.md', 'w', encoding='utf-8').write('\n'.join(out).rstrip() + '\n')
+          PYEOF
+          if [ -f updated-notes.md ]; then
+            mv updated-notes.md current-notes.md
+            gh release edit "$TAG" -R "${{ github.repository }}" --notes-file current-notes.md \
+              || echo "::warning::report slot sweep notes publish failed"
+          fi
+      - name: Open one issue on genuine leg failures (per run, failed parts only)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+          TAG: ${{ needs.package.outputs.tag || (github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name) }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
           # Runner-failed-start probe: a leg with zero steps never ran
-          # (capacity/startup skip) — no issue. A leg that ran and failed
-          # is genuine: open a tracking issue (published release left intact,
-          # NOT deleted) so the fix lands in the next release / late attach.
-          $tag = '${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}'
-          $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          $jobsJson = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/jobs?per_page=100" | ConvertFrom-Json
-          $genuine = @()
-          foreach ($job in $jobsJson.jobs) {
-            $steps = @($job.steps).Count
-            if ($job.conclusion -eq 'failure' -and $steps -gt 0) { $genuine += "$($job.name) (failure, $steps steps)" }
-          }
-          if ($genuine.Count -eq 0) {
-            Write-Host 'No genuine leg failures (capacity/startup skips only) — no issue opened.'
+          # (capacity/startup skip) — no issue; the hourly scan retries.
+          # A leg that ran and failed is genuine: one issue per run from
+          # the lab template; the published release is left intact.
+          jobs_json=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100")
+          genuine=$(printf '%s' "$jobs_json" | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)
+          names=[j['name'] for j in d['jobs'] if j.get('conclusion')=='failure' and len(j.get('steps') or [])>0]
+          print('\n'.join('- ' + n + ' (failure)' for n in names))
+          ")
+          if [ -z "$genuine" ]; then
+            echo "No genuine leg failures (capacity/startup skips only) — no issue opened."
             exit 0
-          }
-          $bodyLines = @(
-            "Release failed for $tag.",
-            '',
-            'A release leg ran and failed. The published release is left intact (not deleted) — by the time a rescheduled runner runs, the release is already live. Please fix the failure so the next release, or a re-run of this tag to attach late assets, can succeed.',
-            '',
-            'Genuine failures:',
-            ($genuine | ForEach-Object { "- $_" }),
-            '',
-            "Evidence: workflow run $runUrl"
-          )
-          Set-Content -LiteralPath '.release-failure.md' -Value ($bodyLines -join [Environment]::NewLine) -Encoding UTF8
-          gh issue create --title "[release] Release failed for $tag" --body-file .release-failure.md
+          fi
+          existing=$(gh issue list -R "${{ github.repository }}" --state open --search "\"Packaging build failed for $TAG\" in:title" --json number --jq 'length')
+          if [ "${existing:-0}" != "0" ]; then
+            echo "An open failure issue for $TAG already exists — not duplicating."
+            exit 0
+          fi
+          GENUINE="$genuine" python3 - <<'PYEOF'
+          import os
+          tag = os.environ['TAG']
+          tpl = open('lab-templates/templates/release-failure-issue.md', encoding='utf-8').read()
+          body = tpl.replace('{{TAG}}', tag).replace('{{RUN_URL}}', os.environ['RUN_URL'])
+          body = body.replace('{{FAILED_LINES}}', os.environ.get('GENUINE', ''))
+          open('.release-failure.md', 'w', encoding='utf-8').write(body)
+          PYEOF
+          gh issue create -R "${{ github.repository }}" \
+            --title "⚠️ [release] Packaging build failed for $TAG" \
+            --body-file .release-failure.md \
+            --label release
