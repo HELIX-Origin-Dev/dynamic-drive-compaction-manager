@@ -1,0 +1,27 @@
+# CI — thin trigger into the org test gate (helix-test-lab).
+# All test logic lives in the lab's gate profiles; this file only names
+# the repo, the ref, the profile, and this repo's headless smoke command.
+# The powershell profile runs the suite under both Windows PowerShell
+# 5.1 and PowerShell 7.
+name: CI
+run-name: "CI · ${{ github.event_name }} · ${{ github.ref_name }}"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cross-platform:
+    uses: HELIX-Origin-Dev/helix-test-lab/.github/workflows/test-matrix.yml@main
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ github.sha }}
+      profile: powershell
+      smoke_command: '{shell} -NoProfile -ExecutionPolicy Bypass -File app.ps1 -Root . -Json'
+    secrets: inherit

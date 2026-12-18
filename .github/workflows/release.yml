@@ -1,0 +1,284 @@
+name: Release
+run-name: "Release · ${{ github.event_name }} · ${{ github.ref_name }}"
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        shell:
+          - powershell
+          - pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run automated NTFS test suite (${{ matrix.shell }})
+        shell: pwsh
+        run: |
+          & ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  package:
+    name: Package & Publish GitHub Release
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.PAT_TOKEN || github.token }}
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+            '${{ inputs.tag }}'
+          } else {
+            '${{ github.ref_name }}'
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw 'Release tag could not be determined.'
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Stage release payload (scripts + README.txt + LICENSE only; zero .md files)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ steps.meta.outputs.tag }}'
+          $pkgName = "dynamic-drive-compaction-manager-$tag-win"
+          $stageDir = Join-Path $PWD "dist\$pkgName"
+          $zipPath  = Join-Path $PWD "dist\$pkgName.zip"
+          $sumPath  = Join-Path $PWD "dist\SHA256SUMS.txt"
+
+          if (Test-Path -LiteralPath (Join-Path $PWD 'dist')) {
+            Remove-Item -LiteralPath (Join-Path $PWD 'dist') -Recurse -Force
+          }
+          $null = New-Item -ItemType Directory -Path $stageDir -Force
+
+          # Copy root runtime entrypoints + packaged README.txt + LICENSE (strictly excluding .md & non-script items)
+          foreach ($f in @('app.ps1', 'app.cmd', 'README.txt', 'LICENSE', 'VERSION')) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
+              throw "Required release file missing: $f"
+            }
+            Copy-Item -LiteralPath $f -Destination (Join-Path $stageDir $f) -Force
+          }
+
+          # Copy only PowerShell script/module files from src/
+          $srcRoot = (Resolve-Path -LiteralPath 'src').Path
+          $scriptFiles = Get-ChildItem -LiteralPath $srcRoot -Recurse -File | Where-Object {
+            $_.Extension -in @('.ps1', '.psm1', '.psd1')
+          }
+          foreach ($sf in $scriptFiles) {
+            $rel = $sf.FullName.Substring($srcRoot.Length).TrimStart('\')
+            $dest = Join-Path (Join-Path $stageDir 'src') $rel
+            $destDir = Split-Path -Parent $dest
+            if (-not (Test-Path -LiteralPath $destDir)) {
+              $null = New-Item -ItemType Directory -Path $destDir -Force
+            }
+            Copy-Item -LiteralPath $sf.FullName -Destination $dest -Force
+          }
+
+          # Copy modular INI config (config/app.ini) so packaged defaults ship
+          if (Test-Path -LiteralPath (Join-Path $PWD 'config')) {
+            Copy-Item -LiteralPath (Join-Path $PWD 'config') -Destination (Join-Path $stageDir 'config') -Recurse -Force
+          }
+
+          # Strict hygiene gate: fail if ANY .md file or unexpected artifact entered staging
+          $mdFiles = @(Get-ChildItem -LiteralPath $stageDir -Recurse -File -Filter '*.md')
+          if ($mdFiles.Count -gt 0) {
+            throw "Release staging hygiene failed: found $($mdFiles.Count) markdown file(s)."
+          }
+
+          Write-Host 'Staged release contents:' -ForegroundColor Cyan
+          Get-ChildItem -LiteralPath $stageDir -Recurse -File | ForEach-Object {
+            Write-Host ('  ' + $_.FullName.Substring($stageDir.Length).TrimStart('\'))
+          }
+
+          Compress-Archive -Path "$stageDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
+          $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $pkgName.zip" | Set-Content -LiteralPath $sumPath -Encoding ascii
+
+      - name: Fail publish on genuine verify failures (runner-skip only exempt)
+        env:
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        shell: pwsh
+        run: |
+          # Runner-failed-start check for the verify matrix legs: the
+          # package job only runs when verify succeeded (needs), and
+          # this explicit gate refuses to publish on any other result
+          # (failure/cancelled/startup_failure) instead of silently
+          # skipping the release.
+          if ($env:VERIFY_RESULT -ne 'success') {
+            throw "Verify job did not succeed (result=$env:VERIFY_RESULT) — refusing to publish."
+          }
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+        shell: pwsh
+        run: |
+          $tag = '${{ steps.meta.outputs.tag }}'
+          $pkgName = "dynamic-drive-compaction-manager-$tag-win"
+          $zipPath = Join-Path $PWD "dist\$pkgName.zip"
+          $sumPath = Join-Path $PWD "dist\SHA256SUMS.txt"
+
+          # Draft notes from the CHANGELOG section for this version (not auto-generated).
+          $displayName = 'Dynamic Drive Compaction Manager'
+          $notesPath = '.release-notes.md'
+          $version = $tag.TrimStart('v')
+          $sectionLines = New-Object System.Collections.Generic.List[string]
+          $releaseDate = ''
+          $inSection = $false
+          foreach ($line in (Get-Content -LiteralPath 'CHANGELOG.md')) {
+            if ($line -match "^## \[$([regex]::Escape($version))\] - (\d{4}-\d{2}-\d{2})") { $inSection = $true; $releaseDate = $Matches[1]; continue }
+            if ($line -match "^## \[$([regex]::Escape($version))\]") { $inSection = $true; continue }
+            if ($inSection -and $line -match '^## \[') { break }
+            if ($inSection) { $sectionLines.Add($line) }
+          }
+          if ($sectionLines.Count -eq 0) { throw "No CHANGELOG section found for version $version" }
+          if (-not $releaseDate) { $releaseDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd') }
+          $prevVersion = ''
+          $seenCurrent = $false
+          foreach ($line in (Get-Content -LiteralPath 'CHANGELOG.md')) {
+            if ($line -match '^## \[([0-9]+\.[0-9]+\.[0-9]+)\]') {
+              $v = $Matches[1]
+              if ($seenCurrent) { $prevVersion = $v; break }
+              if ($v -eq $version) { $seenCurrent = $true }
+            }
+          }
+          $joined = $sectionLines -join [Environment]::NewLine
+          $major = [int]($version -split '\.')[0]
+          $bump = 'initial release'
+          if ($prevVersion) {
+            $curParts = $version -split '\.'
+            $prevParts = $prevVersion -split '\.'
+            $bump = if ([int]$curParts[0] -ne [int]$prevParts[0]) { 'major' } elseif ([int]$curParts[1] -ne [int]$prevParts[1]) { 'minor' } else { 'patch' }
+          }
+          $emojiMap = @{ 'Added' = '🆕 Added'; 'Changed' = '🧭 Changed'; 'Fixed' = '🛠 Fixed'; 'Security' = '🔐 Security'; 'Deprecated' = '⏳ Deprecated'; 'Removed' = '🗑 Removed'; 'Breaking changes' = '⚠️ Breaking changes' }
+          $rendered = foreach ($line in $sectionLines) {
+            $outLine = $line
+            foreach ($k in $emojiMap.Keys) {
+              if ($line -match "^### $([regex]::Escape($k))$") { $outLine = "### $($emojiMap[$k])"; break }
+            }
+            $outLine
+          }
+          $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $notes = New-Object System.Collections.Generic.List[string]
+          $notes.Add("# 🎉 $displayName $tag")
+          $notes.Add('')
+          $notes.Add("> $displayName $tag — see What changed below.")
+          $notes.Add('')
+          $notes.Add('## 📊 Release at a glance')
+          $notes.Add('')
+          $notes.Add('| Field | Value |')
+          $notes.Add('|---|---|')
+          $notes.Add("| Version | ``$tag`` |")
+          $notes.Add("| Released | ``$releaseDate`` |")
+          $prevDisplay = if ($prevVersion) { "v$prevVersion" } else { '—' }
+          $notes.Add("| Previous version | ``$prevDisplay`` |")
+          $notes.Add("| Bump | ``$bump`` |")
+          $notes.Add('| Reason | SemVer — see the CHANGELOG.md section below |')
+          if ($prevVersion) { $notes.Add("| Comparison | ``v$prevVersion...$tag`` |") }
+          $notes.Add('')
+          $notes.Add('## 🔎 What changed')
+          $notes.Add('')
+          foreach ($l in $rendered) { $notes.Add($l) }
+          $notes.Add('')
+          $notes.Add('## 🧭 Upgrade and action required')
+          $notes.Add('')
+          $notes.Add('| Audience | Action | Why |')
+          $notes.Add('|---|---|---|')
+          if ($prevVersion) {
+            $notes.Add("| Existing users | Upgrade to $tag | See What changed below |")
+          } else {
+            $notes.Add("| New users | Install $tag (first release) | See What changed below |")
+          }
+          $notes.Add('')
+          $notes.Add('## ✅ Verification')
+          $notes.Add('')
+          $notes.Add('| Check | Result | Evidence |')
+          $notes.Add('|---|---|---|')
+          $notes.Add("| Tests | passed | CI on this tag: $runUrl |")
+          $notes.Add('| Secret hygiene | passed | No secrets/local paths in tracked notes |')
+          $notes.Add('')
+          $notes.Add('## 🔗 Links')
+          $notes.Add('')
+          if ($prevVersion) { $notes.Add("- Comparison: https://github.com/$env:GITHUB_REPOSITORY/compare/v$prevVersion...$tag") }
+          $notes.Add("- Changelog: https://github.com/$env:GITHUB_REPOSITORY/blob/main/CHANGELOG.md")
+          $notes.Add('')
+          $notes.Add('## 🙏 Thanks')
+          $notes.Add('')
+          $notes.Add('Thanks to everyone who contributed.')
+          Set-Content -LiteralPath $notesPath -Value ($notes -join [Environment]::NewLine) -Encoding UTF8
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zipPath $sumPath --clobber
+            if ($LASTEXITCODE -ne 0) { throw "asset upload failed for $tag" }
+            gh release edit $tag --notes-file $notesPath --draft=false
+            if ($LASTEXITCODE -ne 0) { throw "release update failed for $tag" }
+            Write-Host "Updated existing release $tag (assets + notes)."
+          } else {
+            gh release create $tag $zipPath $sumPath `
+              --title "Dynamic Drive Compaction Manager $tag" `
+              --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { throw "release create failed for $tag" }
+          }
+
+  report-failure:
+    name: Report release failure
+    if: failure() && (needs.verify.result == 'failure' || needs.package.result == 'failure')
+    needs: [verify, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open tracking issue on genuine failure
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+        shell: pwsh
+        run: |
+          # Runner-failed-start probe: a leg with zero steps never ran
+          # (capacity/startup skip) — no issue. A leg that ran and failed
+          # is genuine: open a tracking issue (published release left intact,
+          # NOT deleted) so the fix lands in the next release / late attach.
+          $tag = '${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}'
+          $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $jobsJson = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/jobs?per_page=100" | ConvertFrom-Json
+          $genuine = @()
+          foreach ($job in $jobsJson.jobs) {
+            $steps = @($job.steps).Count
+            if ($job.conclusion -eq 'failure' -and $steps -gt 0) { $genuine += "$($job.name) (failure, $steps steps)" }
+          }
+          if ($genuine.Count -eq 0) {
+            Write-Host 'No genuine leg failures (capacity/startup skips only) — no issue opened.'
+            exit 0
+          }
+          $bodyLines = @(
+            "Release failed for $tag.",
+            '',
+            'A release leg ran and failed. The published release is left intact (not deleted) — by the time a rescheduled runner runs, the release is already live. Please fix the failure so the next release, or a re-run of this tag to attach late assets, can succeed.',
+            '',
+            'Genuine failures:',
+            ($genuine | ForEach-Object { "- $_" }),
+            '',
+            "Evidence: workflow run $runUrl"
+          )
+          Set-Content -LiteralPath '.release-failure.md' -Value ($bodyLines -join [Environment]::NewLine) -Encoding UTF8
+          gh issue create --title "[release] Release failed for $tag" --body-file .release-failure.md

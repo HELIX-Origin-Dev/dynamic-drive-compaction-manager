@@ -1,0 +1,32 @@
+# Local build & generated output
+portal/_site/
+portal/data/*.json
+dist/
+build/
+logs/
+backup/
+
+# Local helper scripts & handoff/research notes
+HANDOFF.md
+research/
+
+# Environment & credentials
+.env
+.env.*
+*.pfx
+*.cer
+*.key
+
+# Editor & OS junk
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp
+
+# Local agent/tooling artifacts - never commit (HELIX standard)
+/.opencode/
+AGENTS.md
+CLAUDE.md
+/.cursor/
